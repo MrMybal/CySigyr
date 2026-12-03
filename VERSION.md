@@ -43,4 +43,4 @@ Initial release of CySigyr — standalone C++20 unified reflection & multi-runti
 - Language engines and generated language bindings are external plugins/tools.
 - Reflected virtual inheritance is unsupported. Runtime consumers must use consistent metadata ABI flags.
 - Linux, macOS and Android presets require validation on their respective targets.
-- No separately maintained list of open bug tickets is included here. Consult the [issue tracker](https://github.com/MrMybal/CySigyr/issues) and [manual](Documentation/Documentation.html#/en/troubleshooting#limitations).
+- No separately maintained list of open bug tickets is included here. Consult the [issue tracker](https://github.com/MrMybal/CySigyr/issues) and [manual](Documentation/Documentation.html#/en/troubleshooting/limitations).

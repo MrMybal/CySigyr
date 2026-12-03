@@ -42,4 +42,4 @@ Version initiale de CySigyr, bibliothèque autonome C++20 de réflexion unifiée
 - Les moteurs de langages et les bindings générés sont des plugins/outils externes.
 - L’héritage virtuel réfléchi n’est pas pris en charge. Les consommateurs runtime doivent utiliser les mêmes options ABI de métadonnées.
 - Les préréglages Linux, macOS et Android demandent une validation sur leurs plateformes respectives.
-- Aucune liste distincte des tickets de bugs ouverts n’est maintenue ici. Consultez le [suivi des problèmes](https://github.com/MrMybal/CySigyr/issues) et le [manuel](Documentation/Documentation.html#/fr/troubleshooting#limitations).
+- Aucune liste distincte des tickets de bugs ouverts n’est maintenue ici. Consultez le [suivi des problèmes](https://github.com/MrMybal/CySigyr/issues) et le [manuel](Documentation/Documentation.html#/fr/troubleshooting/limitations).

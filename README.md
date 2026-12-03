@@ -20,7 +20,7 @@ C++20 reflection and a language-independent scripting contract for engine, edito
 
 > **IN DEVELOPMENT · 0.1.0**
 >
-> The source tree includes changes after the initial version. Read the [version notes](VERSION.md) and [documented limitations](Documentation/Documentation.html#/en/troubleshooting#limitations) before integrating it.
+> The source tree includes changes after the initial version. Read the [version notes](VERSION.md) and [documented limitations](Documentation/Documentation.html#/en/troubleshooting/limitations) before integrating it.
 
 ## About CySigyr
 
@@ -68,7 +68,7 @@ target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 | `CySigyr::CAbi` | Pure C interface |
 | `CySigyr::CySigyr` | Umbrella target, reduced to Headers when reflection is disabled |
 
-Use `--shared` for shared libraries. For plugins sharing the global registry across DLLs, build and link the same shared CySigyr libraries throughout the process. See the [integration guide](Documentation/Documentation.html#/en/architecture#linking) and [build profiles](Documentation/Documentation.html#/en/profiles).
+Use `--shared` for shared libraries. For plugins sharing the global registry across DLLs, build and link the same shared CySigyr libraries throughout the process. See the [integration guide](Documentation/Documentation.html#/en/architecture/linking) and [build profiles](Documentation/Documentation.html#/en/profiles).
 
 ---
 

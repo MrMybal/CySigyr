@@ -20,7 +20,7 @@ Réflexion C++20 et contrat de scripting indépendant des langages pour les dév
 
 > **EN DÉVELOPPEMENT · 0.1.0**
 >
-> Les sources comprennent des changements postérieurs à la version initiale. Consultez les [notes de version](VERSION.fr.md) et les [limites documentées](Documentation/Documentation.html#/fr/troubleshooting#limitations) avant l’intégration.
+> Les sources comprennent des changements postérieurs à la version initiale. Consultez les [notes de version](VERSION.fr.md) et les [limites documentées](Documentation/Documentation.html#/fr/troubleshooting/limitations) avant l’intégration.
 
 ## À propos de CySigyr
 
@@ -68,7 +68,7 @@ target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 | `CySigyr::CAbi` | Interface C pure |
 | `CySigyr::CySigyr` | Cible globale, réduite à Headers lorsque la réflexion est désactivée |
 
-Utilisez `--shared` pour produire les bibliothèques partagées. Les plugins qui partagent le registre global entre DLL doivent tous lier les mêmes bibliothèques partagées CySigyr. Consultez le [guide d’intégration](Documentation/Documentation.html#/fr/architecture#linking) et les [profils de compilation](Documentation/Documentation.html#/fr/profiles).
+Utilisez `--shared` pour produire les bibliothèques partagées. Les plugins qui partagent le registre global entre DLL doivent tous lier les mêmes bibliothèques partagées CySigyr. Consultez le [guide d’intégration](Documentation/Documentation.html#/fr/architecture/linking) et les [profils de compilation](Documentation/Documentation.html#/fr/profiles).
 
 ---
 
