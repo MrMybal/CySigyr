@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "dependencies": [],
+  "notes": "CySigyr has zero external third-party dependencies. It depends only on CySokl::CySokl."
+}

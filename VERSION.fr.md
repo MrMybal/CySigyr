@@ -1,0 +1,45 @@
+# Historique des versions de CySigyr
+
+Version actuelle de la bibliothèque : **0.1.0**, **en développement**. Les sources comprennent aussi les changements de la rubrique Non publié. [English](VERSION.md).
+
+## Non publié
+
+Correctifs et optimisations de la réflexion, de l’export de schémas et du cycle du scripting.
+
+- Ajout : manuel hors ligne complet en anglais/français, généré avec CyDoc 0.2.0 et installé avec le paquet CMake.
+- Mise à jour : README bilingues, notes de version traduites, découverte portable de CySokl (`--cysokl-prefix` / `CYSOKL_PREFIX`) et préréglages Windows.
+- Correction : la documentation distingue l’invalidation de module de `IScriptRuntime` des notifications de types des observateurs du registre.
+- Correction : utilisation après libération lors de la réentrance de `Signal` ; retrait différé des slots sans allocation d’instantané.
+- Correction : callbacks de signaux de l’ABI C recevant plusieurs chaînes ; durées de vie documentées ; points d’entrée `noexcept` avec statut d’erreur interne ; `kind` en `int32_t` ; types `VEC2F`, `VEC4F`, `QUATF`, `UUID`.
+- Correction : les enregistrements statiques ne retirent plus les types d’un autre module ; retraits avec vérification du propriétaire et `staticRegistrationFailures()`.
+- Correction : vérification du type propriétaire dans `FieldMeta`, `MethodMeta` et `SignalMeta`.
+- Correction : vues OwnedString de `Variant`, suppression de la conversion de `Variant(T*)` vers bool et prise en charge des entiers natifs `long` / `long long`.
+- Correction : nombres JSON indépendants de la locale et comparaison complète des schémas (agencement, bases, options et indicateurs de bits).
+- Correction : compilation de `field<&Derived::inheritedMember>` ; un prototype par `TypeBuilder` au lieu de deux instances statiques par champ.
+- Modification : métadonnées conservées par `shared_ptr` dans `TypeRegistry`, notification `onTypeUnregistered` et accès par identifiants `FieldId` / `MethodId`.
+- Optimisation : `cysigyr_export_schema_json` sérialise une fois pour la demande de taille et la copie grâce à un cache par thread indexé par registre et génération ; gain de 46 % sur un schéma de 626 Ko.
+- Ajout : `TypeRegistry::generation()`, valeur unique dans le processus qui change à chaque modification de l’ensemble enregistré.
+- Optimisation : index aplati par type pour les membres hérités, reconstruit au besoin après les modifications d’enregistrement ; gains MSVC Release de 32 % pour `getField`, 38 % pour `setField`, 18 % pour `invoke` et 26 % pour `castToBase`.
+- Modification : appels aux runtimes hors des verrous de `ScriptHost`, générations de handles conservées après `shutdown` et chaînes propriétaires retournées par `runtimeNames()`.
+- Modification : compteur d’identifiants de connexions de signaux unique dans le processus, exporté par Core.
+- Modification : constructeur `FieldId(u32)` explicite et `TypeId::of<T>()` constant à la compilation.
+- Ajout : garde ABI à l’édition de liens pour les valeurs incompatibles de `CYSIGYR_WITH_*` (`AbiGuard.h`).
+
+## 0.1.0 (2026-12-03)
+
+Version initiale de CySigyr, bibliothèque autonome C++20 de réflexion unifiée et de contrat de scripting multi-runtimes pour Cyngine.
+
+- Suppression totale ou granulaire à la compilation : `CYSIGYR_ENABLED=0`, `CYSIGYR_WITH_EDITOR_META`, `CYSIGYR_WITH_SCRIPT_BINDINGS`, `CYSIGYR_WITH_SERIALIZATION_META`.
+- `TypeId` XXH64 stables sans `typeid(T).name()`, `Variant` de 32 octets avec stockage interne, `AnyView` / `AnyMutView`.
+- `TypeRegistry` synchronisé avec `ModuleRegistrationScope` pour gérer les modules rechargeables.
+- `TypeMeta`, `FieldMeta`, `MethodMeta` avec thunks rapides et paramètres par défaut, `SignalMeta`, `EnumMeta` et `TypeBuilder`.
+- Export déterministe `.cysigyr.json` par `SchemaExporter` et comparaison de schémas.
+- ABI C pure (`CySigyr::CAbi`, `cysigyr_c.h`).
+- Contrat de scripting multi-runtimes indépendant des langages : `IScriptRuntime`, `ScriptHost`, `ScriptLimits`, `IScriptDebugHook`.
+
+## Limites connues
+
+- Les moteurs de langages et les bindings générés sont des plugins/outils externes.
+- L’héritage virtuel réfléchi n’est pas pris en charge. Les consommateurs runtime doivent utiliser les mêmes options ABI de métadonnées.
+- Les préréglages Linux, macOS et Android demandent une validation sur leurs plateformes respectives.
+- Aucune liste distincte des tickets de bugs ouverts n’est maintenue ici. Consultez le [suivi des problèmes](https://github.com/MrMybal/CySigyr/issues) et le [manuel](Documentation/Documentation.html#/fr/troubleshooting#limitations).

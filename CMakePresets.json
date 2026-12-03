@@ -1,0 +1,174 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CYSIGYR_BUILD_TESTS": "ON",
+        "CYSIGYR_BUILD_EXAMPLES": "ON",
+        "CYSIGYR_WARNINGS_AS_ERRORS": "ON",
+        "CYSIGYR_WITH_CYSKALYR": "OFF",
+        "CYSIGYR_WITH_CYKIVE": "OFF"
+      }
+    },
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceParentDir}/CySokl/build/install"
+      }
+    },
+    {
+      "name": "unix-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": {
+        "type": "notEquals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-msvc-release",
+      "displayName": "Windows MSVC x64 Release",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_C_COMPILER": "cl",
+        "CYSIGYR_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
+      "name": "windows-msvc-shared",
+      "displayName": "Windows MSVC x64 Release Shared (DLL)",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_C_COMPILER": "cl",
+        "CYSIGYR_BUILD_SHARED": "ON"
+      }
+    },
+    {
+      "name": "windows-clangcl-release",
+      "displayName": "Windows clang-cl x64 Release",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CYSIGYR_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
+      "name": "windows-clangcl-asan",
+      "displayName": "Windows clang-cl x64 RelWithDebInfo + ASan/UBSan",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CYSIGYR_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "linux-gcc-release",
+      "displayName": "Linux GCC Release",
+      "inherits": "unix-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_C_COMPILER": "gcc",
+        "CYSIGYR_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "displayName": "Linux GCC RelWithDebInfo + ASan/UBSan",
+      "inherits": "unix-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_C_COMPILER": "gcc",
+        "CYSIGYR_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS AppleClang Release",
+      "inherits": "unix-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64"
+      }
+    },
+    {
+      "name": "android-arm64",
+      "displayName": "Android arm64-v8a Release (NDK)",
+      "inherits": "base",
+      "toolchainFile": "$env{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ANDROID_ABI": "arm64-v8a",
+        "ANDROID_PLATFORM": "android-28"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-msvc-release", "configurePreset": "windows-msvc-release" },
+    { "name": "windows-msvc-shared", "configurePreset": "windows-msvc-shared" },
+    { "name": "windows-clangcl-release", "configurePreset": "windows-clangcl-release" },
+    { "name": "windows-clangcl-asan", "configurePreset": "windows-clangcl-asan" },
+    { "name": "linux-gcc-release", "configurePreset": "linux-gcc-release" },
+    { "name": "linux-gcc-asan", "configurePreset": "linux-gcc-asan" },
+    { "name": "macos-release", "configurePreset": "macos-release" },
+    { "name": "android-arm64", "configurePreset": "android-arm64" }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-msvc-release",
+      "configurePreset": "windows-msvc-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-msvc-shared",
+      "configurePreset": "windows-msvc-shared",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-clangcl-release",
+      "configurePreset": "windows-clangcl-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-clangcl-asan",
+      "configurePreset": "windows-clangcl-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-gcc-release",
+      "configurePreset": "linux-gcc-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-gcc-asan",
+      "configurePreset": "linux-gcc-asan",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

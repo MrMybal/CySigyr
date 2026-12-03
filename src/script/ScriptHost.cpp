@@ -1,0 +1,408 @@
+// CySigyr - ScriptHost.cpp
+// Copyright (c) 2026 MrMybal CyberAlien - MIT License
+
+#include "cysigyr/script/ScriptHost.h"
+
+#include <mutex>
+
+namespace cysigyr {
+
+namespace {
+
+[[nodiscard]] bool hasExtensionInsensitive(std::string_view path, std::string_view ext) noexcept {
+    if (ext.empty() || path.size() < ext.size()) {
+        return false;
+    }
+    const std::string_view tail = path.substr(path.size() - ext.size());
+    for (usize i = 0; i < ext.size(); ++i) {
+        char a = tail[i];
+        char b = ext[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = static_cast<char>(a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = static_cast<char>(b - 'A' + 'a');
+        }
+        if (a != b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void configureRuntime(IScriptRuntime& runtime, const ScriptLimits& limits, IScriptDebugHook* hook,
+                      const std::vector<ScriptBreakpoint>& breakpoints) {
+    runtime.setLimits(limits);
+    runtime.setDebugHook(hook);
+    for (const ScriptBreakpoint& bp : breakpoints) {
+        runtime.addBreakpoint(bp);
+    }
+}
+
+} // namespace
+
+ScriptHost::~ScriptHost() { shutdown(); }
+
+void ScriptHost::bumpGeneration(RuntimeSlot& slot) noexcept {
+    ++slot.generation;
+    if (slot.generation == 0) {
+        slot.generation = 1;
+    }
+}
+
+bool ScriptHost::isInitialized() const noexcept {
+    std::shared_lock lock(mutex_);
+    return registry_ != nullptr;
+}
+
+cysokl::Status ScriptHost::initialize(TypeRegistry& registry) {
+    std::lock_guard config(configMutex_);
+    std::vector<std::pair<usize, RuntimePtr>> pending;
+    {
+        std::unique_lock lock(mutex_);
+        if (registry_ != nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidState, "ScriptHost is already initialized");
+        }
+        registry_ = &registry;
+        for (usize i = 0; i < slots_.size(); ++i) {
+            if (slots_[i].runtime != nullptr && !slots_[i].initialized) {
+                pending.emplace_back(i, slots_[i].runtime);
+            }
+        }
+    }
+    registry.addModuleListener(this);
+
+    // Runtimes were configured (limits/hook/breakpoints) when registered and on every later change.
+    usize done = 0;
+    for (; done < pending.size(); ++done) {
+        const cysokl::Status st = pending[done].second->initialize(registry);
+        if (st.failed()) {
+            // Roll back to the uninitialized state: no half-initialized host.
+            registry.removeModuleListener(this);
+            for (usize j = 0; j < done; ++j) {
+                pending[j].second->shutdown();
+            }
+            std::unique_lock lock(mutex_);
+            registry_ = nullptr;
+            return st;
+        }
+    }
+
+    std::unique_lock lock(mutex_);
+    for (const auto& [index, runtime] : pending) {
+        if (slots_[index].runtime == runtime) {
+            slots_[index].initialized = true;
+        }
+    }
+    return cysokl::Status::success();
+}
+
+void ScriptHost::shutdown() noexcept {
+    std::lock_guard config(configMutex_);
+    std::vector<std::pair<RuntimePtr, bool>> doomed;
+    TypeRegistry* regToDetach = nullptr;
+    {
+        std::unique_lock lock(mutex_);
+        for (RuntimeSlot& slot : slots_) {
+            if (slot.runtime != nullptr) {
+                doomed.emplace_back(std::move(slot.runtime), slot.initialized);
+                slot.runtime.reset();
+                slot.initialized = false;
+                bumpGeneration(slot); // slots are kept: generations keep invalidating pre-shutdown handles
+            }
+        }
+        regToDetach = registry_;
+        registry_ = nullptr;
+    }
+    if (regToDetach != nullptr) {
+        regToDetach->removeModuleListener(this);
+    }
+    for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
+        if (it->second) {
+            it->first->shutdown();
+        }
+    }
+    // `doomed` releases the runtimes here (or later, when the last in-flight call returns).
+}
+
+cysokl::Status ScriptHost::registerRuntime(std::unique_ptr<IScriptRuntime> runtime) {
+    if (runtime == nullptr || runtime->runtimeName().empty()) {
+        return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "IScriptRuntime must be non-null with a non-empty name");
+    }
+    std::lock_guard config(configMutex_);
+    TypeRegistry* registry = nullptr;
+    {
+        std::shared_lock lock(mutex_);
+        if (findSlotByNameLocked(runtime->runtimeName()) != nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::AlreadyExists, "Script runtime with this name is already registered");
+        }
+        registry = registry_;
+    }
+
+    RuntimePtr shared(std::move(runtime));
+    configureRuntime(*shared, limits_, debugHook_, breakpoints_);
+    bool initialized = false;
+    if (registry != nullptr) {
+        const cysokl::Status st = shared->initialize(*registry);
+        if (st.failed()) {
+            return st;
+        }
+        initialized = true;
+    }
+
+    std::unique_lock lock(mutex_);
+    // Reuse an empty slot if available, bumping generation so old handles remain invalid.
+    for (RuntimeSlot& slot : slots_) {
+        if (slot.runtime == nullptr) {
+            slot.runtime = std::move(shared);
+            slot.initialized = initialized;
+            bumpGeneration(slot);
+            return cysokl::Status::success();
+        }
+    }
+    slots_.push_back(RuntimeSlot{std::move(shared), 1u, initialized});
+    return cysokl::Status::success();
+}
+
+cysokl::Status ScriptHost::unregisterRuntime(std::string_view runtimeName) {
+    std::lock_guard config(configMutex_);
+    RuntimePtr doomed;
+    bool wasInitialized = false;
+    {
+        std::unique_lock lock(mutex_);
+        RuntimeSlot* slot = const_cast<RuntimeSlot*>(findSlotByNameLocked(runtimeName));
+        if (slot == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::NotFound, "Script runtime not found");
+        }
+        doomed = std::move(slot->runtime);
+        slot->runtime.reset();
+        wasInitialized = slot->initialized;
+        slot->initialized = false;
+        bumpGeneration(*slot);
+    }
+    if (wasInitialized) {
+        doomed->shutdown();
+    }
+    return cysokl::Status::success();
+}
+
+const ScriptHost::RuntimeSlot* ScriptHost::findSlotByNameLocked(std::string_view name) const noexcept {
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr && slot.runtime->runtimeName() == name) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+const ScriptHost::RuntimeSlot* ScriptHost::findSlotByPathLocked(std::string_view virtualPath) const noexcept {
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr && hasExtensionInsensitive(virtualPath, slot.runtime->fileExtension())) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+const ScriptHost::RuntimeSlot* ScriptHost::findSlotByHandleLocked(HostScriptHandle handle) const noexcept {
+    if (!handle.isValid() || handle.runtimeIndex >= slots_.size()) {
+        return nullptr;
+    }
+    const RuntimeSlot& slot = slots_[handle.runtimeIndex];
+    if (slot.runtime == nullptr || !slot.initialized || slot.generation != handle.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+ScriptHost::RuntimePtr ScriptHost::runtimeForHandle(HostScriptHandle handle) const noexcept {
+    std::shared_lock lock(mutex_);
+    const RuntimeSlot* slot = findSlotByHandleLocked(handle);
+    return slot != nullptr ? slot->runtime : nullptr;
+}
+
+std::vector<ScriptHost::RuntimePtr> ScriptHost::snapshotRuntimes(bool initializedOnly) const {
+    std::vector<RuntimePtr> out;
+    std::shared_lock lock(mutex_);
+    out.reserve(slots_.size());
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr && (!initializedOnly || slot.initialized)) {
+            out.push_back(slot.runtime);
+        }
+    }
+    return out;
+}
+
+IScriptRuntime* ScriptHost::findRuntime(std::string_view runtimeName) const noexcept {
+    std::shared_lock lock(mutex_);
+    const RuntimeSlot* slot = findSlotByNameLocked(runtimeName);
+    return slot != nullptr ? slot->runtime.get() : nullptr;
+}
+
+IScriptRuntime* ScriptHost::findRuntimeForPath(std::string_view virtualPath) const noexcept {
+    std::shared_lock lock(mutex_);
+    const RuntimeSlot* slot = findSlotByPathLocked(virtualPath);
+    return slot != nullptr ? slot->runtime.get() : nullptr;
+}
+
+std::vector<std::string> ScriptHost::runtimeNames() const {
+    std::shared_lock lock(mutex_);
+    std::vector<std::string> names;
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr) {
+            names.emplace_back(slot.runtime->runtimeName());
+        }
+    }
+    return names;
+}
+
+usize ScriptHost::runtimeCount() const noexcept {
+    std::shared_lock lock(mutex_);
+    usize count = 0;
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+cysokl::Result<HostScriptHandle> ScriptHost::loadScript(std::string_view runtimeName,
+                                                        const ScriptLoadRequest& request) {
+    RuntimePtr runtime;
+    u32 index = 0;
+    u32 generation = 0;
+    {
+        std::shared_lock lock(mutex_);
+        if (registry_ == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidState, "ScriptHost is not initialized");
+        }
+        const RuntimeSlot* slot = findSlotByNameLocked(runtimeName);
+        if (slot == nullptr || !slot->initialized) {
+            return cysokl::Status(cysokl::ErrorCode::NotFound, "Requested script runtime not registered");
+        }
+        runtime = slot->runtime;
+        index = static_cast<u32>(slot - slots_.data());
+        generation = slot->generation;
+    }
+    auto res = runtime->loadScript(request);
+    if (res.failed()) {
+        return res.status();
+    }
+    return HostScriptHandle{index, generation, res.value()};
+}
+
+cysokl::Result<HostScriptHandle> ScriptHost::loadScriptAuto(const ScriptLoadRequest& request) {
+    RuntimePtr runtime;
+    u32 index = 0;
+    u32 generation = 0;
+    {
+        std::shared_lock lock(mutex_);
+        if (registry_ == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidState, "ScriptHost is not initialized");
+        }
+        for (usize i = 0; i < slots_.size(); ++i) {
+            const RuntimeSlot& slot = slots_[i];
+            if (slot.runtime != nullptr && slot.initialized &&
+                hasExtensionInsensitive(request.virtualPath, slot.runtime->fileExtension())) {
+                runtime = slot.runtime;
+                index = static_cast<u32>(i);
+                generation = slot.generation;
+                break;
+            }
+        }
+        if (runtime == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::NotFound, "No registered script runtime matches script file extension");
+        }
+    }
+    auto res = runtime->loadScript(request);
+    if (res.failed()) {
+        return res.status();
+    }
+    return HostScriptHandle{index, generation, res.value()};
+}
+
+cysokl::Status ScriptHost::hotReloadScript(HostScriptHandle handle, const ScriptLoadRequest& request) {
+    const RuntimePtr runtime = runtimeForHandle(handle);
+    if (runtime == nullptr) {
+        return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
+    }
+    return runtime->hotReloadScript(handle.moduleHandle, request);
+}
+
+cysokl::Status ScriptHost::unloadScript(HostScriptHandle handle) {
+    const RuntimePtr runtime = runtimeForHandle(handle);
+    if (runtime == nullptr) {
+        return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
+    }
+    return runtime->unloadScript(handle.moduleHandle);
+}
+
+cysokl::Result<Variant> ScriptHost::invokeExport(HostScriptHandle handle, std::string_view exportName,
+                                                 cysokl::Span<const Variant> args) {
+    const RuntimePtr runtime = runtimeForHandle(handle);
+    if (runtime == nullptr) {
+        return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
+    }
+    return runtime->invokeExport(handle.moduleHandle, exportName, args);
+}
+
+void ScriptHost::tick(f32 deltaSeconds) {
+    for (const RuntimePtr& runtime : snapshotRuntimes(true)) {
+        runtime->tick(deltaSeconds);
+    }
+}
+
+void ScriptHost::setLimits(const ScriptLimits& limits) noexcept {
+    std::lock_guard config(configMutex_);
+    limits_ = limits;
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        runtime->setLimits(limits);
+    }
+}
+
+void ScriptHost::setDebugHook(IScriptDebugHook* hook) noexcept {
+    std::lock_guard config(configMutex_);
+    debugHook_ = hook;
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        runtime->setDebugHook(hook);
+    }
+}
+
+void ScriptHost::addBreakpoint(const ScriptBreakpoint& bp) {
+    std::lock_guard config(configMutex_);
+    breakpoints_.push_back(bp);
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        runtime->addBreakpoint(bp);
+    }
+}
+
+void ScriptHost::clearBreakpoints() noexcept {
+    std::lock_guard config(configMutex_);
+    breakpoints_.clear();
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        runtime->clearBreakpoints();
+    }
+}
+
+void ScriptHost::onModuleUnregistered(ModuleId moduleId) noexcept {
+    // No host lock held while forwarding: a runtime may re-enter the host or the registry safely.
+    for (const RuntimePtr& runtime : snapshotRuntimes(true)) {
+        runtime->onModuleUnregistered(moduleId);
+    }
+}
+
+ScriptRuntimeStats ScriptHost::aggregatedStats() const noexcept {
+    ScriptRuntimeStats total{};
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        const ScriptRuntimeStats s = runtime->stats();
+        total.loadedModules += s.loadedModules;
+        total.allocatedMemoryBytes += s.allocatedMemoryBytes;
+        total.totalInvocations += s.totalInvocations;
+        total.totalInstructionsExecuted += s.totalInstructionsExecuted;
+        total.limitViolations += s.limitViolations;
+    }
+    return total;
+}
+
+} // namespace cysigyr

@@ -1,0 +1,66 @@
+---
+id: reflection
+title: Fields, methods and signals
+description: Declare canonical types and access their reflected members safely.
+section: Public API
+parent: architecture
+order: 30
+revision: 1
+---
+
+## Declare members {#declarations}
+
+Include `<cysigyr/CySigyr.h>` and `<cysigyr/Macros.h>`. Give each reflected type a stable, explicit canonical name. `TypeId` hashes that name with XXH64; it does not depend on compiler-generated `typeid(T).name()` strings.
+
+```cpp
+struct Health {
+    float hp = 100.0f;
+    cysigyr::Signal<float> changed;
+    void damage(float amount, float scale = 1.0f) {
+        hp -= amount * scale;
+        changed.emit(hp);
+    }
+};
+
+CYSIGYR_REFLECT(Health, "game.Health") {
+    type.field<&Health::hp>("hp", 1)
+        .flags(cysigyr::FieldFlags::EditAnywhere |
+               cysigyr::FieldFlags::ScriptReadWrite);
+    type.method<&Health::damage>("damage", {"amount", "scale"})
+        .paramDefault(1, cysigyr::Variant(1.0f));
+    type.signal<&Health::changed>("changed", {"hp"});
+}
+```
+
+Field IDs are explicit and should remain stable for persisted schemas. Default method parameters are registered by zero-based parameter index. Editor metadata uses `CYSIGYR_EDITOR_META(...)`; serialization metadata uses `CYSIGYR_SERIALIZATION_META(...)` so stripped builds can discard them.
+
+## Access and invoke {#dispatch}
+
+```cpp
+Health health;
+auto& registry = cysigyr::TypeRegistry::global();
+auto object = cysigyr::AnyMutView::from(health);
+cysigyr::Variant args[] = {cysigyr::Variant(25.0f)};
+auto invoked = registry.invoke(object, "damage", args);
+if (!invoked.ok()) return 1;
+auto hp = registry.getField(object, "hp");
+if (!hp.ok()) return 2;
+```
+
+The registered default supplies `scale = 1.0f`. Check each status and verify `tryGet<T>()` before using its value. Name-based lookup is convenient; stable `FieldId` / `MethodId` overloads support repeated dispatch. Inspect `staticRegistrationFailures()` for registration errors that occurred before `main()`.
+
+## Names across translation units {#names}
+
+When code calls `TypeId::of<T>()` or `AnyView::from(object)` outside the translation unit containing its registration, declare the canonical name at global scope in the type header:
+
+```cpp
+CYSIGYR_DECLARE_TYPE_NAME(game::HealthComponent, "game.HealthComponent");
+```
+
+The registration's name must match. Declare enums with `CYSIGYR_REFLECT_ENUM` and add named values through `enumType.value(...)`.
+
+## Inheritance and lifetime {#inheritance}
+
+`type.base<Base>()` registers a non-virtual base. Registry field/method/signal operations traverse registered bases and adjust the object view. `isDerivedFrom` tests ancestry and `castToBase` produces an adjusted view. Multiple non-virtual inheritance is supported; virtual bases are not supported.
+
+Prefer registry dispatch for inherited members. Calling a cached `FieldMeta` or `MethodMeta` directly requires a view of its declaring type. Use shared metadata lookups when another thread can unregister types, and keep the object itself alive throughout the call. See [module lifecycle](doc:hot-reload).

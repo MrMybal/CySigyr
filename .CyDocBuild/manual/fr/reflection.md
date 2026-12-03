@@ -1,0 +1,66 @@
+---
+id: reflection
+title: Champs, méthodes et signaux
+description: Déclarer des types canoniques et accéder correctement à leurs membres réfléchis.
+section: API publique
+parent: architecture
+order: 30
+sourceRevision: 1
+---
+
+## Déclarer les membres {#declarations}
+
+Incluez `<cysigyr/CySigyr.h>` et `<cysigyr/Macros.h>`. Attribuez à chaque type réfléchi un nom canonique explicite et stable. `TypeId` calcule le XXH64 de ce nom ; il ne dépend pas des chaînes `typeid(T).name()` produites par le compilateur.
+
+```cpp
+struct Health {
+    float hp = 100.0f;
+    cysigyr::Signal<float> changed;
+    void damage(float amount, float scale = 1.0f) {
+        hp -= amount * scale;
+        changed.emit(hp);
+    }
+};
+
+CYSIGYR_REFLECT(Health, "game.Health") {
+    type.field<&Health::hp>("hp", 1)
+        .flags(cysigyr::FieldFlags::EditAnywhere |
+               cysigyr::FieldFlags::ScriptReadWrite);
+    type.method<&Health::damage>("damage", {"amount", "scale"})
+        .paramDefault(1, cysigyr::Variant(1.0f));
+    type.signal<&Health::changed>("changed", {"hp"});
+}
+```
+
+Les identifiants de champs sont explicites et doivent rester stables pour les schémas persistés. Les paramètres par défaut des méthodes sont enregistrés avec un indice commençant à zéro. Utilisez `CYSIGYR_EDITOR_META(...)` pour les métadonnées d’éditeur et `CYSIGYR_SERIALIZATION_META(...)` pour celles de sérialisation afin que les profils allégés puissent les éliminer.
+
+## Accéder et invoquer {#dispatch}
+
+```cpp
+Health health;
+auto& registry = cysigyr::TypeRegistry::global();
+auto object = cysigyr::AnyMutView::from(health);
+cysigyr::Variant args[] = {cysigyr::Variant(25.0f)};
+auto invoked = registry.invoke(object, "damage", args);
+if (!invoked.ok()) return 1;
+auto hp = registry.getField(object, "hp");
+if (!hp.ok()) return 2;
+```
+
+La valeur enregistrée fournit `scale = 1.0f`. Vérifiez chaque statut et le résultat de `tryGet<T>()` avant d’utiliser sa valeur. L’accès par nom est pratique ; les surcharges avec `FieldId` / `MethodId` stables servent aux appels répétés. Consultez `staticRegistrationFailures()` pour les erreurs d’enregistrement survenues avant `main()`.
+
+## Noms entre unités de traduction {#names}
+
+Lorsqu’un code appelle `TypeId::of<T>()` ou `AnyView::from(object)` hors de l’unité de traduction contenant son enregistrement, déclarez le nom canonique à portée globale dans l’en-tête du type :
+
+```cpp
+CYSIGYR_DECLARE_TYPE_NAME(game::HealthComponent, "game.HealthComponent");
+```
+
+Le nom utilisé par l’enregistrement doit correspondre. Déclarez les énumérations avec `CYSIGYR_REFLECT_ENUM` et ajoutez leurs valeurs nommées avec `enumType.value(...)`.
+
+## Héritage et durée de vie {#inheritance}
+
+`type.base<Base>()` enregistre une base non virtuelle. Les opérations du registre sur les champs, méthodes et signaux parcourent les bases enregistrées et ajustent la vue de l’objet. `isDerivedFrom` vérifie l’ascendance et `castToBase` fournit une vue ajustée. L’héritage multiple non virtuel est pris en charge ; les bases virtuelles ne le sont pas.
+
+Privilégiez les appels via le registre pour les membres hérités. Un appel direct à un `FieldMeta` ou `MethodMeta` mis en cache nécessite une vue du type qui le déclare. Utilisez les accès partagés aux métadonnées si un autre thread peut retirer des types et gardez l’objet lui-même vivant pendant l’appel. Consultez le [cycle des modules](doc:hot-reload).

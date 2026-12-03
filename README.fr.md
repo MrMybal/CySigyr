@@ -1,0 +1,102 @@
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/fr/overview">Manuel</a><br>
+      <a href="https://github.com/MrMybal/CySigyr">Dépôt</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle"><strong>CySigyr</strong></td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0</strong></a><br><strong>EN DÉVELOPPEMENT</strong></p>
+    </td>
+  </tr>
+</table>
+
+<h1 align="center">CySigyr</h1>
+
+Réflexion C++20 et contrat de scripting indépendant des langages pour les développeurs de moteurs, d’éditeurs et de plugins de l’écosystème Cyngine. Décrivez vos types C++ une fois, puis inspectez leurs champs, invoquez leurs méthodes, connectez leurs signaux et exportez leurs schémas avec les mêmes métadonnées.
+
+> **EN DÉVELOPPEMENT · 0.1.0**
+>
+> Les sources comprennent des changements postérieurs à la version initiale. Consultez les [notes de version](VERSION.fr.md) et les [limites documentées](Documentation/Documentation.html#/fr/troubleshooting#limitations) avant l’intégration.
+
+## À propos de CySigyr
+
+CySigyr sépare la réflexion de l’exécution des langages. `TypeRegistry` fournit les métadonnées et les appels dynamiques ; les plugins externes implémentent `IScriptRuntime` et se rattachent à `ScriptHost`. Une interface C prend en charge les consommateurs qui ne peuvent pas lier l’API C++. Les moteurs de langages et les bindings générés sont des projets distincts.
+
+Une application peut lier les cibles CMake séparément ou supprimer la réflexion à la compilation. CySigyr dépend de [CySokl](https://github.com/MrMybal/CySokl) et ne télécharge aucune dépendance pendant la configuration CMake.
+
+## Fonctionnalités
+
+- **Réflexion** : noms canoniques explicites, identifiants XXH64, champs, méthodes, énumérations, signaux et héritage non virtuel.
+- **Valeurs** : `Variant` de 32 octets avec stockage interne et vues d’objets non propriétaires `AnyView` / `AnyMutView`.
+- **Cycle des modules** : enregistrements rattachés à un module, notifications de retrait et accès partagé aux métadonnées pour gérer les caches.
+- **Contrat de scripting** : plusieurs runtimes externes, paramètres de limites d’exécution et interfaces de débogage.
+- **Interopérabilité** : en-tête compatible C99/C11, schémas JSON déterministes et comparaison de schémas.
+- **Profils de compilation** : suppression complète de la réflexion ou retrait sélectif des métadonnées d’éditeur, de scripting et de sérialisation.
+
+---
+
+## Installation
+
+Compilez depuis les sources avec un compilateur C++20, CMake 3.24+, Python 3.10+ et un paquet CySokl installé. Ninja est recommandé. Les scripts de validation couvrent Windows avec MSVC et clang-cl ; les autres préréglages demandent une validation sur leurs plateformes cibles.
+
+Installez la bibliothèque avec les commandes suivantes, puis utilisez `find_package(CySigyr CONFIG REQUIRED)`. Pour lire le manuel bilingue, ouvrez `Documentation/Documentation.html` depuis votre copie locale ou l’archive des sources téléchargée. GitHub affiche le code HTML au lieu d’exécuter ce lecteur.
+
+## Sources, compilation et bibliothèques nécessaires
+
+```sh
+git clone https://github.com/MrMybal/CySigyr.git
+cd CySigyr
+python scripts/build.py --config Release --cysokl-prefix ../CySokl/build/install --install-prefix build/install
+```
+
+Le script configure, compile, exécute les tests activés et installe le paquet. Il détecte Visual Studio sous Windows. Adaptez `--cysokl-prefix` à votre installation ; la valeur par défaut est le dossier voisin `CySokl/build/install`, remplaçable avec `CYSOKL_PREFIX`.
+
+```cmake
+find_package(CySigyr 0.1 CONFIG REQUIRED)
+target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
+```
+
+| Cible | Rôle |
+| --- | --- |
+| `CySigyr::Headers` | En-têtes et déclarations neutralisées ; suffit avec `CYSIGYR_ENABLED=0` |
+| `CySigyr::Core` | Registre de réflexion, valeurs et export de schémas |
+| `CySigyr::ScriptContract` | Contrats de runtimes externes et de débogage, avec `ScriptHost` |
+| `CySigyr::CAbi` | Interface C pure |
+| `CySigyr::CySigyr` | Cible globale, réduite à Headers lorsque la réflexion est désactivée |
+
+Utilisez `--shared` pour produire les bibliothèques partagées. Les plugins qui partagent le registre global entre DLL doivent tous lier les mêmes bibliothèques partagées CySigyr. Consultez le [guide d’intégration](Documentation/Documentation.html#/fr/architecture#linking) et les [profils de compilation](Documentation/Documentation.html#/fr/profiles).
+
+---
+
+## Licence
+
+CySigyr utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien.
+
+| Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
+| --- | --- | --- |
+| [CySokl](https://github.com/MrMybal/CySokl) | [MIT](https://github.com/MrMybal/CySokl/blob/main/LICENSE) | Bibliothèque de base C++ obligatoire |
+| [CySkalyr](https://github.com/MrMybal/CySkalyr) | [MIT](https://github.com/MrMybal/CySkalyr/blob/main/LICENSE) | Recherche de paquet CMake optionnelle, désactivée par défaut |
+| [CyKive](https://github.com/MrMybal/CyKive) | [MIT](https://github.com/MrMybal/CyKive/blob/main/LICENSE) | Recherche de paquet CMake optionnelle, désactivée par défaut |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT et notices du lecteur](Documentation/DocData/THIRD_PARTY_NOTICES.txt) | Génération documentaire et lecteur distribué ; aucune dépendance du runtime C++ |
+
+Conservez les licences et notices complètes fournies avec chaque composant. Ce tableau en indique le périmètre.
+
+## Références et liens
+
+- [Manuel anglais](Documentation/Documentation.html#/en/overview) · [Manuel français](Documentation/Documentation.html#/fr/overview)
+- [Exemple de réflexion C++](examples/BasicReflectionAndInvoke.cpp)
+- [Exemple de runtime externe](examples/MockScriptRuntimePlugin.cpp)
+- [Contrat d’intégration](docs/ConsumerHandoff.md)
+- [Notes de version](VERSION.fr.md) · [Suivi des problèmes](https://github.com/MrMybal/CySigyr/issues)
+
+<details>
+<summary><strong>AI Usage</strong></summary>
+
+- [Guide documentaire séparé](Documentation/DocAI.md) — points d’entrée et contrat de rédaction.
+- [Intégration de la bibliothèque](docs/ConsumerHandoff.md) — cibles CMake, cycle des modules et contrats des consommateurs.
+
+</details>
