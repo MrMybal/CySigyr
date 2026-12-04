@@ -370,7 +370,7 @@ template <typename T>
 /// Pins the canonical, cross-platform type name of `Type` at global scope.
 #define CYSIGYR_DECLARE_TYPE_NAME(Type, CanonicalName)                                             \
     template <>                                                                                    \
-    struct ::cysigyr::TypeNameTrait<Type> {                                                        \
+    struct cysigyr::TypeNameTrait<Type> {                                                          \
         [[maybe_unused]] static constexpr bool kDefined = true;                                    \
         [[maybe_unused]] static constexpr ::std::string_view name{CanonicalName};                  \
     }

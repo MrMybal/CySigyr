@@ -191,7 +191,7 @@ struct NullEnumBuilder {
 
 #define CYSIGYR_DETAIL_REFLECT_IMPL(UniqueId, ModuleIdExpr, Type, CanonicalName)                   \
     template <>                                                                                    \
-    struct ::cysigyr::ReflectTypeNameTrait<Type> {                                                 \
+    struct cysigyr::ReflectTypeNameTrait<Type> {                                                   \
         [[maybe_unused]] static constexpr bool kDefined = true;                                    \
         [[maybe_unused]] static constexpr ::std::string_view name{CanonicalName};                  \
     };                                                                                             \
@@ -212,7 +212,7 @@ struct NullEnumBuilder {
 
 #define CYSIGYR_DETAIL_REFLECT_ENUM_IMPL(UniqueId, ModuleIdExpr, EnumType, CanonicalName)          \
     template <>                                                                                    \
-    struct ::cysigyr::ReflectTypeNameTrait<EnumType> {                                             \
+    struct cysigyr::ReflectTypeNameTrait<EnumType> {                                               \
         [[maybe_unused]] static constexpr bool kDefined = true;                                    \
         [[maybe_unused]] static constexpr ::std::string_view name{CanonicalName};                  \
     };                                                                                             \

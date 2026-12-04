@@ -41,7 +41,7 @@ Applications can link individual CMake targets or remove reflection at compile t
 
 ## Installation
 
-Build from source with a C++20 compiler, CMake 3.24+, Python 3.10+ and an installed CySokl package. Ninja is recommended. Windows MSVC and clang-cl are covered by the project's validation scripts; other platform presets require validation on their targets.
+Build from source with a C++20 compiler, CMake 3.24+, Python 3.10+ and an installed CySokl package. Ninja is recommended. The project's scripts cover Windows (MSVC, clang-cl, Clang 23), Linux (GCC, Clang 23) and Android arm64-v8a (NDK, built only); other targets require validation of their own.
 
 Install the library with the commands below, then consume it with `find_package(CySigyr CONFIG REQUIRED)`. To read the bilingual manual, open `Documentation/Documentation.html` from your local checkout or downloaded source archive. GitHub displays HTML source rather than running this reader.
 
@@ -50,10 +50,10 @@ Install the library with the commands below, then consume it with `find_package(
 ```sh
 git clone https://github.com/MrMybal/CySigyr.git
 cd CySigyr
-python scripts/build.py --config Release --deps --install-prefix build/install
+python scripts/build.py --config Release --install-prefix build/my-prefix
 ```
 
-The helper configures, builds, runs the enabled tests and installs the package. It finds Visual Studio on Windows. `--deps` first builds CySokl, CySkalyr and CyKive from the latest commit of their sibling checkouts (`scripts/deps.py`; no version is pinned) into `build/deps`, which is then the default prefix. To use another installation, pass `--cysokl-prefix` or set `CYSOKL_PREFIX`. `python scripts/validate_cyngine.py [--wsl]` builds and tests under Cyngine's conditions (Clang 23, four build tiers); see [docs/BuildManifest.md](docs/BuildManifest.md).
+The helper configures, builds, runs the enabled tests and installs the package. It finds Visual Studio on Windows. CySokl, CySkalyr and CyKive come from the official prefixes of their sibling checkouts (`../CySokl/build/install`, `install-shared` with `--shared`, `install-linux[-shared]` on Linux; `python scripts/prefixes.py` lists them); each must announce its checkout's version, no version is pinned. `--deps` builds them from their latest commit instead (`scripts/deps.py`, into `build/deps`); `--cysokl-prefix` or `CYSOKL_PREFIX` names another installation. CySigyr's own official prefixes (`build/install`, `install-shared`, `install-linux`, `install-linux-shared`, `install-android-arm64-v8a`) are published by `python scripts/install_prefixes.py`, which builds, tests and checks each package with `tests/consumer` before copying it over the prefix. `python scripts/validate_cyngine.py [--wsl]` builds and tests under Cyngine's conditions (Clang 23, four build tiers); see [docs/BuildManifest.md](docs/BuildManifest.md).
 
 ```cmake
 find_package(CySigyr 0.1 CONFIG REQUIRED)

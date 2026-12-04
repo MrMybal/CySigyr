@@ -66,11 +66,23 @@ None beyond the C++ standard library (and what CySokl links: `pthread` on Linux)
 | CySkalyr | only with `CYSIGYR_WITH_CYSKALYR` | Latest commit. |
 | CyKive | only with `CYSIGYR_WITH_CYKIVE` | Latest commit. |
 
-`find_package(CySokl)` carries no version. `scripts/deps.py` builds the three from their
-checkouts (`../CySokl`, `../CySkalyr`, `../CyKive`, or `CYSOKL_SOURCE_DIR`,
-`CYSKALYR_SOURCE_DIR`, `CYKIVE_SOURCE_DIR`) and prints the revision of each; `validate.py`,
-`validate_cyngine.py` and `build.py --deps` use it. The revisions a release was validated against
-are in `VERSION.md`.
+`find_package(CySokl)` carries no version. Each sibling checkout (`../CySokl`, `../CySkalyr`,
+`../CyKive`, or `CYSOKL_SOURCE_DIR`, `CYSKALYR_SOURCE_DIR`, `CYKIVE_SOURCE_DIR`) publishes official
+prefixes under its `build/`: `install`, `install-shared` (Windows), `install-linux`,
+`install-linux-shared`, `install-android-arm64-v8a`. `build.py`, `validate.py`, `build_android.py` and
+`install_prefixes.py` build against the prefixes of the same name (`scripts/prefixes.py`), each of
+which must announce its checkout's version. `scripts/deps.py` builds the three from their checkouts
+instead (`build.py --deps`, `validate.py --deps-from-source`) and `validate_cyngine.py` always does,
+with the engine's toolchain and tier. The revisions a release was validated against are in
+`VERSION.md`.
+
+CySigyr publishes its own prefixes under the same five names with `scripts/install_prefixes.py`:
+Release, both optional integrations on, tests built and run (Android: built), the package installed
+into `<prefix>.staging` and checked there by `tests/consumer` (configured with the expected version,
+warnings as errors, run except on Android) before its files are copied over the official prefix.
+An official prefix is never deleted. The installed package finds CySkalyr and CyKive again
+(`find_dependency`) when it was built with them; on Linux each shared library carries a run path to
+its own directory and to the shared CySokl / CySkalyr it was linked with.
 
 ## Compiler warnings
 

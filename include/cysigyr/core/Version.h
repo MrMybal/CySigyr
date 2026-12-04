@@ -40,6 +40,15 @@
 #define CYSIGYR_CABI_API
 #endif
 
+// A class whose vtable lives in a CySigyr shared object (ScriptHost) must be visible as a type on ELF / Mach-O
+// (-fvisibility=hidden), or its vtable and type info stay hidden in the library and a user cannot link. Windows
+// exports the members one by one instead (CYSIGYR_SCRIPT_API), so the macro is empty there.
+#if defined(CYSIGYR_SHARED) && !defined(_WIN32)
+#define CYSIGYR_VISIBLE_CLASS __attribute__((visibility("default")))
+#else
+#define CYSIGYR_VISIBLE_CLASS
+#endif
+
 namespace cysigyr {
 
 /// Version of the CySigyr headers being compiled against.

@@ -21,6 +21,8 @@
 #include "cysokl/types/Status.h"
 
 #include <cmath>
+#include <concepts>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -106,56 +108,66 @@ struct VariantHeapBox {
 };
 
 template <typename T>
+concept VariantHeapEquatable = requires(const T& x, const T& y) {
+    { x == y } -> std::convertible_to<bool>;
+};
+
+template <typename T>
+struct VariantHeapBoxOps {
+    // Plain static functions rather than lambdas: Android NDK r27's clang 18 crashes instantiating the lambda
+    // version (requires-expression inside a lambda of a function template).
+    static constexpr usize kAlign =
+        alignof(VariantHeapBox<T>) > alignof(std::max_align_t) ? alignof(VariantHeapBox<T>) : alignof(std::max_align_t);
+
+    static void* clone(const void* rawBox) noexcept {
+        const auto* src = static_cast<const VariantHeapBox<T>*>(rawBox);
+        void* mem = cysokl::alignedAlloc(sizeof(VariantHeapBox<T>), kAlign);
+        if (mem == nullptr) {
+            return nullptr;
+        }
+        auto* dst = new (mem) VariantHeapBox<T>{src->header, {}};
+        std::construct_at(reinterpret_cast<T*>(dst->payload), *src->objectPtr());
+        return dst;
+    }
+
+    static void destroy(void* rawBox) noexcept {
+        auto* box = static_cast<VariantHeapBox<T>*>(rawBox);
+        std::destroy_at(box->objectPtr());
+        box->~VariantHeapBox<T>();
+        cysokl::alignedFree(box);
+    }
+
+    static bool equals(const void* rawA, const void* rawB) noexcept {
+        const auto* a = static_cast<const VariantHeapBox<T>*>(rawA);
+        const auto* b = static_cast<const VariantHeapBox<T>*>(rawB);
+        if constexpr (VariantHeapEquatable<T>) {
+            return static_cast<bool>(*a->objectPtr() == *b->objectPtr());
+        } else {
+            return a == b;
+        }
+    }
+
+    static const void* payload(const void* rawBox) noexcept {
+        return static_cast<const VariantHeapBox<T>*>(rawBox)->objectPtr();
+    }
+
+    static void* payloadMut(void* rawBox) noexcept { return static_cast<VariantHeapBox<T>*>(rawBox)->objectPtr(); }
+
+    static TypeId typeId(const void* rawBox) noexcept {
+        return static_cast<const VariantHeapBox<T>*>(rawBox)->header.typeId;
+    }
+
+    static constexpr VariantHeapOps kOps{&clone, &destroy, &equals, &payload, &payloadMut, &typeId};
+};
+
+template <typename T>
 const VariantHeapOps* heapOpsFor() noexcept {
-    static const VariantHeapOps kOps{
-        /*clone=*/[](const void* rawBox) noexcept -> void* {
-            const auto* src = static_cast<const VariantHeapBox<T>*>(rawBox);
-            constexpr usize kAlign = alignof(VariantHeapBox<T>) > alignof(std::max_align_t)
-                                         ? alignof(VariantHeapBox<T>)
-                                         : alignof(std::max_align_t);
-            void* mem = cysokl::alignedAlloc(sizeof(VariantHeapBox<T>), kAlign);
-            if (mem == nullptr) {
-                return nullptr;
-            }
-            auto* dst = new (mem) VariantHeapBox<T>{src->header, {}};
-            std::construct_at(reinterpret_cast<T*>(dst->payload), *src->objectPtr());
-            return dst;
-        },
-        /*destroy=*/[](void* rawBox) noexcept {
-            auto* box = static_cast<VariantHeapBox<T>*>(rawBox);
-            std::destroy_at(box->objectPtr());
-            box->~VariantHeapBox<T>();
-            cysokl::alignedFree(box);
-        },
-        /*equals=*/[](const void* rawA, const void* rawB) noexcept -> bool {
-            const auto* a = static_cast<const VariantHeapBox<T>*>(rawA);
-            const auto* b = static_cast<const VariantHeapBox<T>*>(rawB);
-            if constexpr (requires(const T& x, const T& y) {
-                              { x == y } -> std::convertible_to<bool>;
-                          }) {
-                return static_cast<bool>(*a->objectPtr() == *b->objectPtr());
-            } else {
-                return a == b;
-            }
-        },
-        /*payload=*/[](const void* rawBox) noexcept -> const void* {
-            return static_cast<const VariantHeapBox<T>*>(rawBox)->objectPtr();
-        },
-        /*payloadMut=*/[](void* rawBox) noexcept -> void* {
-            return static_cast<VariantHeapBox<T>*>(rawBox)->objectPtr();
-        },
-        /*typeId=*/[](const void* rawBox) noexcept -> TypeId {
-            return static_cast<const VariantHeapBox<T>*>(rawBox)->header.typeId;
-        },
-    };
-    return &kOps;
+    return &VariantHeapBoxOps<T>::kOps;
 }
 
 template <typename T>
 void* allocateHeapBox(const T& value, TypeId id) noexcept {
-    constexpr usize kAlign =
-        alignof(VariantHeapBox<T>) > alignof(std::max_align_t) ? alignof(VariantHeapBox<T>) : alignof(std::max_align_t);
-    void* mem = cysokl::alignedAlloc(sizeof(VariantHeapBox<T>), kAlign);
+    void* mem = cysokl::alignedAlloc(sizeof(VariantHeapBox<T>), VariantHeapBoxOps<T>::kAlign);
     if (mem == nullptr) {
         return nullptr;
     }

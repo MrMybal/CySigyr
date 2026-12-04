@@ -33,8 +33,19 @@ Fiche Cyngine (2026-12-04) :
   `-Wno-c2y-extensions` pour Clang 23 (`__COUNTER__` sous `-Wpedantic`).
 - Ajout : `scripts/deps.py` (derniers commits des dépendances, aucune version épinglée), `scripts/validate_cyngine.py`
   (quatre paliers, Windows et WSL, regroupement des sources), `docs/BuildManifest.md`.
-- Validé contre CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2`, CySkalyr
-  `b4f0ab17dd084d68ef076300d04953c19e4a944f`, CyKive `027eb99b39337570a0b7fad6d93e4e948e4e924e`.
+- Dépendances prises dans les préfixes officiels des dépôts voisins (`scripts/prefixes.py`, chacun comparé à la
+  version de son dépôt) ; `build.py`, `validate.py` et `build_android.py` les utilisent par défaut (`--deps` /
+  `--deps-from-source` recompilent depuis les sources). `scripts/install_prefixes.py` publie les préfixes de CySigyr
+  `build/install`, `install-shared`, `install-linux`, `install-linux-shared` et `install-android-arm64-v8a`, chacun
+  testé et vérifié par `tests/consumer` ; `validate.py` installe désormais dans `build/validate-install-*`.
+- Correction : le paquet installé retrouve CySkalyr / CyKive quand il a été construit avec eux ; les bibliothèques
+  partagées Linux portent un chemin d’exécution vers ce qu’elles lient ; la vtable de `ScriptHost` est exportée par
+  l’objet partagé Linux.
+- Correction : compilation avec GCC (`CYSIGYR_DECLARE_TYPE_NAME` / `CYSIGYR_REFLECT` ne qualifient plus le trait
+  spécialisé par un `::` initial ; plus d’avertissement « set but not used » pour les méthodes sans paramètre) et avec
+  le NDK Android r27 (clang 18 plantait sur les opérations de boîte de `Variant`, devenues de simples fonctions).
+- Validé contre CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2` (0.3.0), CySkalyr
+  `b4f0ab17dd084d68ef076300d04953c19e4a944f` (0.11.0), CyKive `0af1f46fc33d9d25a5928a54d0065df14bc293a3` (0.4.0).
 
 Audit (2026-12-03) :
 

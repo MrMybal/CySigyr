@@ -33,12 +33,22 @@ Cyngine handoff (2026-12-04):
 - Added: CMake `CYSIGYR_CYNGINE_STRICT`, `CYSIGYR_CYNGINE_TIER`, `CYSIGYR_CURRENT_MODULE_NAME`; `-Wno-c2y-extensions`
   for Clang 23 (`__COUNTER__` under `-Wpedantic`).
 - Added: `scripts/deps.py` (latest dependency commits, no pinned version), `scripts/validate_cyngine.py` (four tiers,
-  Windows and WSL, unity check), `docs/BuildManifest.md`; `validate.py` rebuilds the dependencies and turns
-  `CYSIGYR_WITH_CYSKALYR` / `CYSIGYR_WITH_CYKIVE` on.
+  Windows and WSL, unity check), `docs/BuildManifest.md`; `validate.py` turns `CYSIGYR_WITH_CYSKALYR` /
+  `CYSIGYR_WITH_CYKIVE` on.
 - Tests: `cysigyr_field_offset_regression`, `cysigyr_static_declaration_regression`, `cysigyr_static_order_ab` /
   `_ba`, `cysigyr_module_name_regression`; every test `main` installs a registry.
-- Validated against CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2`, CySkalyr
-  `b4f0ab17dd084d68ef076300d04953c19e4a944f`, CyKive `027eb99b39337570a0b7fad6d93e4e948e4e924e`.
+- Dependencies from the official prefixes of the sibling checkouts (`scripts/prefixes.py`, each checked against its
+  checkout's version); `build.py`, `validate.py` and `build_android.py` use them by default (`--deps` /
+  `--deps-from-source` rebuild from source). `scripts/install_prefixes.py` publishes CySigyr's own `build/install`,
+  `install-shared`, `install-linux`, `install-linux-shared` and `install-android-arm64-v8a`, each tested and checked
+  by `tests/consumer`; `validate.py` now installs into `build/validate-install-*`.
+- Fixed: the installed package finds CySkalyr / CyKive again when built with them; Linux shared libraries carry a run
+  path to what they link; `ScriptHost`'s vtable is exported from the Linux shared object.
+- Fixed: GCC builds (`CYSIGYR_DECLARE_TYPE_NAME` / `CYSIGYR_REFLECT` no longer qualify the specialised trait with a
+  leading `::`; no set-but-unused warning for methods without parameters) and Android NDK r27 builds (clang 18 crashed
+  on `Variant`'s heap-box operations, now plain functions).
+- Validated against CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2` (0.3.0), CySkalyr
+  `b4f0ab17dd084d68ef076300d04953c19e4a944f` (0.11.0), CyKive `0af1f46fc33d9d25a5928a54d0065df14bc293a3` (0.4.0).
 
 Audit (2026-12-03):
 

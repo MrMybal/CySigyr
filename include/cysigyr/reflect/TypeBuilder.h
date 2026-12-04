@@ -204,7 +204,7 @@ void populateParams(cysokl::SmallVector<ParamMeta, 8>& out, std::initializer_lis
                     std::index_sequence<I...>) {
     const std::string_view* namePtr = names.begin();
     const usize nameCount = names.size();
-    auto pushOne = [&](usize idx, TypeId tid) {
+    [[maybe_unused]] auto pushOne = [&](usize idx, TypeId tid) {
         ParamMeta p{};
         if (idx < nameCount && !namePtr[idx].empty()) {
             p.name = std::string(namePtr[idx]);
@@ -218,7 +218,8 @@ void populateParams(cysokl::SmallVector<ParamMeta, 8>& out, std::initializer_lis
 }
 
 template <auto MethodPtr, typename Traits, usize... I>
-cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance, cysokl::Span<const Variant> args,
+cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
+                                              [[maybe_unused]] cysokl::Span<const Variant> args,
                                               std::index_sequence<I...>) noexcept {
     using TupleT = typename Traits::ArgsTuple;
     using RetT = typename Traits::Return;
@@ -227,7 +228,7 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance, cysokl::Span<
         args[I].template extract<std::remove_cvref_t<std::tuple_element_t<I, TupleT>>>()...};
 
     cysokl::Status firstErr = cysokl::Status::success();
-    auto checkArg = [&](const auto& res) {
+    [[maybe_unused]] auto checkArg = [&](const auto& res) {
         if (firstErr.ok() && res.failed()) {
             firstErr = res.status();
         }

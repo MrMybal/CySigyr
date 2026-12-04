@@ -377,6 +377,27 @@ if(CYSIGYR_ENABLED)
         )
         list(APPEND _cysigyr_export_targets cysigyr_cabi)
     endif()
+
+    # A shared library installed on Linux / macOS finds the libraries it was linked with by itself: the run path
+    # of an executable does not apply to the dependencies of the libraries it loads, and a consumer linked with
+    # --as-needed (GCC's default on Ubuntu) that calls no CySokl function of its own does not load CySokl
+    # directly. First the library's own directory (CySigyr's libraries side by side), then the directories of
+    # the shared CySokl / CySkalyr it was built against.
+    if(CYSIGYR_BUILD_SHARED AND UNIX)
+        if(APPLE)
+            set(_cysigyr_origin "@loader_path")
+        else()
+            set(_cysigyr_origin "$ORIGIN")
+        endif()
+        foreach(_cysigyr_lib IN LISTS _cysigyr_export_targets)
+            get_target_property(_cysigyr_lib_type ${_cysigyr_lib} TYPE)
+            if(_cysigyr_lib_type STREQUAL "SHARED_LIBRARY")
+                set_target_properties(${_cysigyr_lib} PROPERTIES
+                    INSTALL_RPATH "${_cysigyr_origin}"
+                    INSTALL_RPATH_USE_LINK_PATH ON)
+            endif()
+        endforeach()
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

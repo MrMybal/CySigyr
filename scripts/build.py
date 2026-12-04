@@ -6,11 +6,14 @@ Examples:
     python scripts/build.py --config RelWithDebInfo --compiler clang-cl --asan
     python scripts/build.py --shared                          # shared DLL/.so/.dylib build
     python scripts/build.py --install-prefix build/install    # install CySigyr package
-    python scripts/build.py --deps                            # first rebuild CySokl/CySkalyr/CyKive (latest)
+    python scripts/build.py --deps                            # rebuild CySokl/CySkalyr/CyKive from source first
 
-Dependencies (CySokl, CySkalyr, CyKive) are taken from the latest commit of their checkouts, never a pinned
-version: scripts/deps.py builds them into build/deps/host-<compiler>-<config>/prefix, which is the default prefix
-here (CYSOKL_PREFIX or --cysokl-prefix override it).
+Dependencies (CySokl, CySkalyr, CyKive), never a pinned version, are found in this order:
+  1. --cysokl-prefix / CYSOKL_PREFIX: one prefix holding all three, used as is;
+  2. --deps: built from the latest commit of their checkouts by scripts/deps.py into build/deps/;
+  3. otherwise the official prefixes of the sibling checkouts (scripts/prefixes.py): build/install[-shared] on
+     Windows, build/install-linux[-shared] on Linux, matching --shared. Each must announce its checkout's version;
+     CySokl's is required, CySkalyr's and CyKive's are used when present.
 """
 
 from __future__ import annotations
@@ -23,10 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Prefix filled by scripts/deps.py (latest commit of every Cy* dependency).
-DEFAULT_CYSOKL_PREFIX = Path(
-    os.environ.get("CYSOKL_PREFIX", str(ROOT / "build" / "deps" / "host-cl-release" / "prefix"))
-).expanduser().resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def log(message: str) -> None:
@@ -115,7 +115,7 @@ def configure_build(
     env: dict[str, str],
     *,
     compiler: str | None = None,
-    cysokl_prefix: Path | None = None,
+    dependency_prefixes: list[Path] | None = None,
     tests: bool = True,
     examples: bool = False,
     measurements: bool = False,
@@ -125,7 +125,8 @@ def configure_build(
     extra: list[str] | None = None,
 ) -> None:
     cmake = tool("cmake", env)
-    prefix = cysokl_prefix or (DEFAULT_CYSOKL_PREFIX if DEFAULT_CYSOKL_PREFIX.exists() else None)
+    if dependency_prefixes is None:
+        dependency_prefixes = default_dependency_prefixes(shared)
     cmd = [
         cmake,
         "-S",
@@ -140,8 +141,7 @@ def configure_build(
         f"-DCYSIGYR_WARNINGS_AS_ERRORS={'ON' if werror else 'OFF'}",
         f"-DCYSIGYR_BUILD_SHARED={'ON' if shared else 'OFF'}",
     ]
-    if prefix is not None:
-        cmd.append(f"-DCMAKE_PREFIX_PATH={prefix}")
+    cmd.append(f"-DCMAKE_PREFIX_PATH={';'.join(p.as_posix() for p in dependency_prefixes)}")
     path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
     if shutil.which("ninja", path=env.get(path_key)):
         cmd += ["-G", "Ninja"]
@@ -152,6 +152,28 @@ def configure_build(
     cmd += extra or []
     run(cmd, env)
     run([cmake, "--build", str(build_dir), "--config", config, "--parallel"], env)
+
+
+def default_dependency_prefixes(shared: bool) -> list[Path]:
+    """CYSOKL_PREFIX when set, else the official prefixes of the sibling checkouts for this host."""
+    override = os.environ.get("CYSOKL_PREFIX")
+    if override:
+        return [Path(override).expanduser().resolve()]
+    from prefixes import host_variant, print_prefixes
+
+    # CySkalyr / CyKive are taken when their prefixes exist (CYSIGYR_WITH_CYSKALYR / _CYKIVE need them).
+    return print_prefixes(log, host_variant(shared), require_all=False)
+
+
+def with_runtime_path(env: dict[str, str], prefixes: list[Path]) -> dict[str, str]:
+    """A copy of env whose PATH also reaches the DLLs of the given prefixes (Windows shared packages)."""
+    bins = [str(p / "bin") for p in prefixes if (p / "bin").is_dir()]
+    if not bins:
+        return env
+    out = dict(env)
+    path_key = next((k for k in out if k.upper() == "PATH"), "PATH")
+    out[path_key] = os.pathsep.join([*bins, out.get(path_key, "")])
+    return out
 
 
 def run_tests(build_dir: Path, config: str, env: dict[str, str]) -> None:
@@ -167,7 +189,7 @@ def main() -> int:
     parser.add_argument("--build-dir", default=None)
     parser.add_argument("--config", default="Release", choices=["Debug", "Release", "RelWithDebInfo"])
     parser.add_argument("--compiler", default=None, help="cl, clang-cl, g++, clang++")
-    parser.add_argument("--cysokl-prefix", default=None, help="Path to installed CySokl prefix")
+    parser.add_argument("--cysokl-prefix", default=None, help="One installed prefix holding CySokl (and CySkalyr, CyKive)")
     parser.add_argument("--no-tests", action="store_true")
     parser.add_argument("--examples", action="store_true")
     parser.add_argument("--measurements", action="store_true")
@@ -182,18 +204,20 @@ def main() -> int:
 
     env = build_environment()
     build_dir = ROOT / (args.build_dir or f"build/{args.config.lower()}")
-    cysokl_prefix = Path(args.cysokl_prefix).resolve() if args.cysokl_prefix else None
+    prefixes = [Path(args.cysokl_prefix).resolve()] if args.cysokl_prefix else None
     if args.deps:
         from deps import build_host_dependencies
 
         deps_compiler = args.compiler if args.compiler in ("cl", "clang-cl") else "cl"
-        cysokl_prefix = build_host_dependencies(env, compiler=deps_compiler)
+        prefixes = [build_host_dependencies(env, compiler=deps_compiler)]
+    if prefixes is None:
+        prefixes = default_dependency_prefixes(args.shared)
     configure_build(
         build_dir,
         args.config,
         env,
         compiler=args.compiler,
-        cysokl_prefix=cysokl_prefix,
+        dependency_prefixes=prefixes,
         tests=not args.no_tests,
         examples=args.examples,
         measurements=args.measurements,
@@ -203,7 +227,7 @@ def main() -> int:
         extra=args.cmake_arg,
     )
     if not args.no_tests:
-        run_tests(build_dir, args.config, env)
+        run_tests(build_dir, args.config, with_runtime_path(env, prefixes))
     if args.install_prefix:
         install(build_dir, args.config, (ROOT / args.install_prefix).resolve(), env)
     log("done")

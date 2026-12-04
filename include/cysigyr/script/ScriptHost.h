@@ -39,7 +39,7 @@ struct HostScriptHandle {
 /// (initialize, shutdown, register/unregisterRuntime, setLimits, setDebugHook, breakpoints) are serialized by a
 /// recursive mutex. Runtimes are kept alive by shared ownership while a call is in flight; a runtime must still
 /// tolerate shutdown() racing with tick()/invokeExport() issued from another thread.
-class ScriptHost final : public IModuleLifecycleListener {
+class CYSIGYR_VISIBLE_CLASS ScriptHost final : public IModuleLifecycleListener {
 public:
     ScriptHost() = default;
     CYSIGYR_SCRIPT_API ~ScriptHost() override;
