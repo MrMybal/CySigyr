@@ -5,7 +5,7 @@ description: Capturer enregistrements, appels de scripts et arrêts du débogueu
 section: Intégration
 parent: architecture
 order: 75
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Activer le traçage {#enable}
@@ -16,7 +16,7 @@ Le traçage est facultatif et désactivé par défaut. Une compilation normale n
 python scripts/build.py --trace --examples --build-dir build/trace
 ```
 
-La compilation utilise une cible `CyInsightLib::CyInsightLib` fournie par le projet parent, sinon un paquet partagé CyInsightLib 0.1.1, sinon elle récupère le tag `v0.1.1` de son dépôt. Hors ligne, passez `--cyinsight-prefix <préfixe installé> --no-trace-fetch`, ou `--cyinsight-source <copie de v0.1.1>`. Ajoutez `--shared` pour la variante DLL / objet partagé.
+La compilation utilise une cible `CyInsightLib::CyInsightLib` fournie par le projet parent, sinon un paquet partagé CyInsightLib 0.1.1, sinon elle récupère `v0.1.1` (commit `bc844721`) de son dépôt. Hors ligne, passez `--cyinsight-prefix <préfixe installé> --no-trace-fetch`, ou `--cyinsight-source <copie de v0.1.1>`. Ajoutez `--shared` pour la variante DLL / objet partagé.
 
 | Option CMake | Défaut | Effet |
 | --- | --- | --- |

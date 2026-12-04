@@ -23,7 +23,7 @@ if(NOT TARGET CyInsightLib::CyInsightLib)
     include(FetchContent)
     FetchContent_Declare(CyInsightLib
         GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-        GIT_TAG v0.1.1
+        GIT_TAG bc844721f2c1be0d037cc506be4f7d0d921329a4 # v0.1.1
         GIT_SUBMODULES "")
     # Function scope keeps the dependency's choices out of the application's own options.
     function(cysigyr_provide_trace_runtime)

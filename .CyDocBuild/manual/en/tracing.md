@@ -5,7 +5,7 @@ description: Capture registrations, script calls and debugger stops with the app
 section: Integration
 parent: architecture
 order: 75
-revision: 1
+revision: 2
 ---
 
 ## Enable tracing {#enable}
@@ -16,7 +16,7 @@ Tracing is optional and off by default. A normal build needs only CySokl: it nei
 python scripts/build.py --trace --examples --build-dir build/trace
 ```
 
-This uses a parent-provided `CyInsightLib::CyInsightLib` target, else a shared CyInsightLib 0.1.1 package, else fetches tag `v0.1.1` from its repository. For an offline build, pass `--cyinsight-prefix <installed-prefix> --no-trace-fetch`, or `--cyinsight-source <checkout of v0.1.1>`. Add `--shared` for the DLL / shared-object flavour.
+This uses a parent-provided `CyInsightLib::CyInsightLib` target, else a shared CyInsightLib 0.1.1 package, else fetches `v0.1.1` (commit `bc844721`) from its repository. For an offline build, pass `--cyinsight-prefix <installed-prefix> --no-trace-fetch`, or `--cyinsight-source <checkout of v0.1.1>`. Add `--shared` for the DLL / shared-object flavour.
 
 | CMake option | Default | Effect |
 | --- | --- | --- |

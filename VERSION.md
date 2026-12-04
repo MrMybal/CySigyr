@@ -68,7 +68,7 @@ Additions:
 Optional CyInsightLib 0.1.1 tracing (2026-12-04), off by default; an OFF build is unchanged and needs no SDK:
 
 - Added: CMake options `CYSIGYR_TRACE` (OFF) and `CYSIGYR_TRACE_FETCH` (ON), `cmake/CySigyrTrace.cmake` (a parent
-  target, else a shared CyInsightLib 0.1.1 package, else tag `v0.1.1`; a static runtime is refused), definition
+  target, else a shared CyInsightLib 0.1.1 package, else `v0.1.1`, commit `bc844721`; a static runtime is refused), definition
   `CYSIGYR_TRACE_ENABLED` exported by `CySigyr::Headers`, package variable `CySigyr_TRACE_ENABLED` and
   `find_dependency(CyInsightLib 0.1.1)` in an instrumented package. Only the `.cpp` files are instrumented (private
   link): instrumented and plain consumers share one ABI.
@@ -79,6 +79,9 @@ Optional CyInsightLib 0.1.1 tracing (2026-12-04), off by default; an OFF build i
 - Added: example `CyInsightCapture` (checks its own capture when built with tracing), test `cysigyr_trace_disabled`
   (no SDK, no argument evaluated), `build.py --trace`, `--cyinsight-source`, `--cyinsight-prefix`,
   `--no-trace-fetch`, `validate.py --cyinsight-source`, manual page "Debug with CyInsightLib".
+- Validated against CySokl `b9a4545725c749f9423e568a0be0f49d4e69491f` (0.3.1), CySkalyr
+  `24ba251218c2eb33ded0c35f72d2fa1ba6d750be` (0.11.1), CyKive `a972acb23ed6dae40ebc2f9749e9ead91a0dffe6` (0.4.1),
+  CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4` (0.1.1).
 
 Fixes and optimizations to reflection, schema export and scripting lifecycle; Cyngine handoff (fiche 4):
 validated against the latest commits of CySokl, CySkalyr and CyKive, Clang 23.1.7, four build tiers.
