@@ -8,11 +8,14 @@
 #include "cysigyr/Macros.h"
 #include "cysigyr/core/AnyView.h"
 #include "cysigyr/core/Attributes.h"
+#include "cysigyr/core/ScriptCallable.h"
+#include "cysigyr/core/ScriptFunction.h"
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Variant.h"
 #include "cysigyr/core/Version.h"
 
 #if CYSIGYR_ENABLED
+#include "cysigyr/reflect/ContainerOps.h"
 #include "cysigyr/reflect/EnumMeta.h"
 #include "cysigyr/reflect/FieldMeta.h"
 #include "cysigyr/reflect/MethodMeta.h"
@@ -23,6 +26,7 @@
 #include "cysigyr/schema/SchemaExporter.h"
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
 #include "cysigyr/script/ScriptDebug.h"
+#include "cysigyr/script/ScriptDebugGate.h"
 #include "cysigyr/script/ScriptHost.h"
 #include "cysigyr/script/ScriptLimits.h"
 #include "cysigyr/script/ScriptRuntime.h"

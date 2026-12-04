@@ -1,8 +1,77 @@
 # Historique des versions de CySigyr
 
-Version actuelle de la bibliothèque : **0.1.0**, **en développement**. Les sources comprennent aussi les changements de la rubrique Non publié. [English](VERSION.md).
+Version actuelle de la bibliothèque : **0.2.0**, **en développement** (tout ce qui suit 0.1.0 figure dans la rubrique Non publié). [English](VERSION.md).
 
 ## Non publié
+
+Ajouts au contrat de script pour CyBryd (2026-12-04), époque ABI 2. Rien ci-dessous ne change le comportement du code
+qui ne s’en sert pas, mais la compatibilité binaire avec 0.1 est rompue : **recompilez chaque plugin et module avec les
+en-têtes 0.2.**
+
+Changements cassants ou touchant les sources :
+
+- **Rupture (binaire) — époque ABI 2.** Nouvelles fonctions virtuelles ajoutées à la fin d’`IScriptRuntime` et
+  d’`IScriptDebugHook`, nouveaux membres dans `TypeMeta`, `FieldMeta`, `EnumMeta`, `MethodMeta`, `SignalMeta`,
+  `ParamMeta`, `ScriptLoadRequest`, `ScriptBreakpoint`, `ScriptStackFrame`, `ScriptDiagnostic`. `CYSIGYR_ABI_EPOCH`
+  rejoint la garde à l’édition de liens : un objet compilé avec les en-têtes 0.1 ne se lie plus à un Core 0.2
+  (`LNK2038 'CYSIGYR_ABI_EPOCH'` avec MSVC / clang-cl ; le symbole de garde devient
+  `cysigyr_abi_cfg_A2_E<e>_S<s>_Z<z>`).
+- **Sources — `VariantKind::Callable`** est ajouté à la fin de `VariantKind` (valeurs existantes inchangées). Un
+  `switch` exhaustif sur `VariantKind` sans `default` produit un avertissement (`-Wswitch`, erreur avec `-Werror`).
+- **Sources — initialisation d’agrégats.** L’initialisation positionnelle ou partiellement désignée de
+  `ScriptLoadRequest`, `ScriptBreakpoint`, `ScriptStackFrame` ou `ScriptDiagnostic` déclenche désormais
+  `-Wmissing-field-initializers` / `-Wmissing-designated-field-initializers` (erreurs avec `-Werror`). Construisez par
+  défaut puis affectez les champs.
+- **ABI C — code de statut.** Un statut `InvalidState` est rapporté par le nouveau `CYSIGYR_ERR_INVALID_STATE` (9) au
+  lieu de `CYSIGYR_ERR_INTERNAL`.
+- **ABI C — propriété.** Un callable dans un variant écrit par la bibliothèque (`cysigyr_get_field`,
+  `cysigyr_invoke_*`, `cysigyr_callable_call`, `cysigyr_script_host_invoke_export`) est une référence possédée par
+  l’appelant : libérez-la avec `cysigyr_callable_release` ou `cysigyr_variant_release`. Les variants des types 0.1 ne
+  possèdent rien.
+- **Contenu du registre et des schémas.** Chaque `cysokl::Vector<T>` / `cysokl::HashMap<K, V>` utilisé par un champ,
+  un paramètre ou un type de retour réfléchi apparaît aussi comme type synthétique (`cysokl.Vector<T>`,
+  `cysokl.HashMap<K,V>`) dans le registre, dans `typeCount()` et dans les schémas exportés (le hash du schéma d’un tel
+  registre change une fois).
+
+Ajouts :
+
+- Ajouté : **contextes d’exécution** — `ScriptContextId`, `ScriptLoadRequest::context`,
+  `ScriptHost::setContextLimits` / `clearContextLimits` / `contextLimits` / `hasContextLimits`,
+  `IScriptRuntime::setContextLimits` / `clearContextLimits`, capacité `ExecutionContexts`. Un contexte autre que celui
+  par défaut sur un runtime sans cette capacité est refusé avec `NotSupported`.
+- Ajouté : **callables** — `ScriptCallable` (handle à compteur de références, invalidation, `InvalidState` après la
+  disparition de la cible), `VariantKind::Callable` (`sizeof(Variant)` reste 32, les copies n’allouent rien),
+  `ScriptFunction<R(Args...)>` (appels typés renvoyant `cysokl::Result<R>`, repli sur `std::function` avec
+  `CYSIGYR_ENABLED=0`), `makeScriptCallable`, `ParamMeta::callable`, `MethodMeta::returnCallable`, clés de schéma
+  `"callable"` / `"returnCallable"`.
+- Ajouté : **diagnostics** — `ScriptDiagnostic::endLine`, `endColumn`, `code`.
+- Ajouté : **débogage asynchrone (modèle DAP)** — bits de capacité `AsyncDebugging`, `Pause`,
+  `ConditionalBreakpoints`, `HitCounts`, `LogPoints`, `ExceptionBreakpoints`, `Evaluate`, `Variables`, `Columns` ;
+  `IScriptRuntime::debugResume`, `debugPause`, `debugThreads`, `stackTrace`, `scopes`, `variables`, `evaluate`,
+  `setSourceBreakpoints`, `setExceptionBreakMode` (`NotSupported` par défaut) ; `IScriptDebugHook::supportsAsyncStops`,
+  `onStopped`, `onContinued` ; `ScriptStopEvent`, `ScriptDebugThread`, `ScriptDebugScope`, `ScriptDebugVariable`,
+  `ScriptBreakpointStatus`, `ScriptExceptionBreakMode` ; `ScriptBreakpoint::id`, `column`, `condition`,
+  `hitCondition`, `logMessage` ; `ScriptStackFrame::frameId`, `threadId`, `column` ;
+  `ScriptHost::setSourceBreakpoints`, `setExceptionBreakMode` ; utilitaire `ScriptDebugGate` (garer, reprendre,
+  exécuter sur le thread arrêté, demandes de pause, fermeture).
+- Ajouté : **attributs de script** — `scriptAttribute(clé, valeur)` sur chaque constructeur, `scriptAttributes`
+  (`ScriptAttributeSet`, de la taille d’un pointeur tant qu’il est vide) sur les métadonnées de types, champs,
+  méthodes, signaux et énumérations avec `CYSIGYR_WITH_SCRIPT_BINDINGS`, clés dans `cysigyr::script_attr`, clé de
+  schéma `"scriptAttributes"` ; `TypeFlags::Namespace`.
+- Ajouté : **conteneurs et liaison** — champs `cysokl::HashMap<K, V>` (`FieldMeta::map`, `MapOps` avec recherche et
+  parcours sans allocation), `TypeMeta` synthétiques de conteneurs (`TypeFlags::Sequence` / `Map`,
+  `TypeMeta::sequence` / `map`), `TypeMeta::boxing` / `boxCopy` / `boxMove`, `Variant::tryView<T>()` ; les paramètres
+  `const T&` de types en boîte se lient sur place (sans copie) et `extract<T>()` copie depuis une vue pointeur du type
+  exact. `SequenceOps` déménage dans `<cysigyr/reflect/ContainerOps.h>` (toujours inclus par `FieldMeta.h`).
+- Ajouté : **ABI C** — `CYSIGYR_VARIANT_CALLABLE`, `cysigyr_callable_vtable_t`, `cysigyr_callable_create` / `retain` /
+  `release` / `invalidate` / `is_valid` / `call`, `cysigyr_variant_release` ; nouvel en-tête
+  `<cysigyr/c_api/cysigyr_script_c.h>` (hôte de scripts : durée de vie, limites de chaque contexte, chargement,
+  rechargement à chaud, déchargement, `invoke_export`, `tick` ; un hôte C++ confie le sien avec
+  `cysigyr_script_host_from_cpp`).
+- Tests : `cysigyr_script_extensions_regression`, `cysigyr_callable_container_regression` ; callables et hôte de
+  scripts dans `CAbiPureCTest.c` / `SchemaAndCAbiRegression.cpp` ; sentinelles de suppression pour `scriptAttribute` ;
+  mesures des callables (copie de Variant 2,9 ns, appel 2,6 ns, appel de `ScriptFunction` 5,6 ns, 0 allocation).
+- Non ajouté : fonctions libres réfléchies (exposez-les comme méthodes statiques d’un type `TypeFlags::Namespace`).
 
 Correctifs et optimisations de la réflexion, de l’export de schémas et du cycle du scripting ; fiche Cyngine 4 :
 validée contre les derniers commits de CySokl, CySkalyr et CyKive, avec Clang 23.1.7, dans les quatre paliers.

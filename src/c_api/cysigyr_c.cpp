@@ -5,6 +5,8 @@
 
 #include "cysigyr/c_api/cysigyr_c.h"
 
+#include "CAbiInternal.h"
+
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Variant.h"
 #include "cysigyr/core/Version.h"
@@ -15,9 +17,7 @@
 #include <cstring>
 #include <new>
 
-namespace {
-
-using namespace cysigyr;
+namespace cysigyr::cabi {
 
 [[nodiscard]] const TypeRegistry* asReg(const cysigyr_registry_t* r) noexcept {
     return reinterpret_cast<const TypeRegistry*>(r);
@@ -29,7 +29,7 @@ using namespace cysigyr;
 
 [[nodiscard]] const EnumMeta* asEnum(const cysigyr_enum_t* e) noexcept { return reinterpret_cast<const EnumMeta*>(e); }
 
-[[nodiscard]] cysigyr_status_t mapStatus(cysokl::Status s) noexcept {
+cysigyr_status_t mapStatus(cysokl::Status s) noexcept {
     if (s.ok()) {
         return CYSIGYR_OK;
     }
@@ -40,11 +40,29 @@ using namespace cysigyr;
     case cysokl::ErrorCode::PermissionDenied: return CYSIGYR_ERR_PERMISSION_DENIED;
     case cysokl::ErrorCode::OutOfRange: return CYSIGYR_ERR_OUT_OF_RANGE;
     case cysokl::ErrorCode::NotSupported: return CYSIGYR_ERR_NOT_SUPPORTED;
+    case cysokl::ErrorCode::InvalidState: return CYSIGYR_ERR_INVALID_STATE;
     default: return CYSIGYR_ERR_INTERNAL;
     }
 }
 
-[[nodiscard]] Variant fromCVariant(const cysigyr_variant_t& cv) noexcept {
+cysokl::Status toStatus(cysigyr_status_t s) noexcept {
+    switch (s) {
+    case CYSIGYR_OK: return cysokl::Status::success();
+    case CYSIGYR_ERR_INVALID_ARG: return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "C callable: invalid argument");
+    case CYSIGYR_ERR_NOT_FOUND: return cysokl::Status(cysokl::ErrorCode::NotFound, "C callable: not found");
+    case CYSIGYR_ERR_ALREADY_EXISTS: return cysokl::Status(cysokl::ErrorCode::AlreadyExists, "C callable: already exists");
+    case CYSIGYR_ERR_PERMISSION_DENIED:
+        return cysokl::Status(cysokl::ErrorCode::PermissionDenied, "C callable: permission denied");
+    case CYSIGYR_ERR_OUT_OF_RANGE: return cysokl::Status(cysokl::ErrorCode::OutOfRange, "C callable: out of range");
+    case CYSIGYR_ERR_NOT_SUPPORTED: return cysokl::Status(cysokl::ErrorCode::NotSupported, "C callable: not supported");
+    case CYSIGYR_ERR_INVALID_STATE: return cysokl::Status(cysokl::ErrorCode::InvalidState, "C callable: invalid state");
+    case CYSIGYR_ERR_BUFFER_TOO_SMALL:
+    case CYSIGYR_ERR_INTERNAL: break;
+    }
+    return cysokl::Status(cysokl::ErrorCode::Internal, "C callable failed");
+}
+
+Variant fromCVariant(const cysigyr_variant_t& cv, CValue mode) noexcept {
     switch (static_cast<cysigyr_variant_kind_t>(cv.kind)) {
     case CYSIGYR_VARIANT_VOID: return Variant::makeVoid();
     case CYSIGYR_VARIANT_BOOL: return Variant(cv.value.b);
@@ -52,8 +70,14 @@ using namespace cysigyr;
     case CYSIGYR_VARIANT_U64: return Variant(static_cast<u64>(cv.value.u64));
     case CYSIGYR_VARIANT_F32: return Variant(cv.value.f32);
     case CYSIGYR_VARIANT_F64: return Variant(cv.value.f64);
-    case CYSIGYR_VARIANT_STRING:
-        return Variant(std::string_view(cv.value.str.data != nullptr ? cv.value.str.data : "", cv.value.str.length));
+    case CYSIGYR_VARIANT_STRING: {
+        const std::string_view text(cv.value.str.data != nullptr ? cv.value.str.data : "", cv.value.str.length);
+        return mode == CValue::Owned ? Variant::fromOwnedString(text) : Variant(text);
+    }
+    case CYSIGYR_VARIANT_CALLABLE: {
+        auto* block = reinterpret_cast<detail::ScriptCallableBlock*>(cv.value.callable);
+        return Variant(mode == CValue::Owned ? ScriptCallable::adopt(block) : ScriptCallable::borrow(block));
+    }
     case CYSIGYR_VARIANT_VEC3F: return Variant(Vec3f{cv.value.vec3f.x, cv.value.vec3f.y, cv.value.vec3f.z});
     case CYSIGYR_VARIANT_DVEC3: return Variant(DVec3{cv.value.dvec3.x, cv.value.dvec3.y, cv.value.dvec3.z});
     case CYSIGYR_VARIANT_ENUM: return Variant::fromEnum(TypeId::fromValue(cv.type_id), static_cast<i64>(cv.value.i64));
@@ -74,9 +98,7 @@ using namespace cysigyr;
     return Variant::makeVoid();
 }
 
-/// Converts `v` to its C representation. Strings point directly into `v` (or into the string it views), so
-/// `v` must outlive `out` — except when `scratch` is given: OwnedString bytes are then copied into it.
-void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch) {
+void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch, CValue mode) {
     std::memset(&out, 0, sizeof(out));
     out.type_id = v.typeId().value();
     switch (v.kind()) {
@@ -189,16 +211,69 @@ void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch) 
         out.kind = CYSIGYR_VARIANT_ENTITY_HANDLE;
         out.value.u64 = v.tryGet<EntityHandle>().value_or(EntityHandle{}).raw();
         break;
+    case VariantKind::Callable: {
+        out.kind = CYSIGYR_VARIANT_CALLABLE;
+        ScriptCallable callable = v.tryGet<ScriptCallable>().value_or(ScriptCallable{});
+        // Borrowed: `v` keeps its own reference alive for as long as `out` is used.
+        out.value.callable = reinterpret_cast<cysigyr_callable_t*>(mode == CValue::Owned ? callable.detach()
+                                                                                         : callable.rawBlock());
+        break;
+    }
     default: out.kind = CYSIGYR_VARIANT_VOID; break;
     }
 }
 
-/// Per-thread copy of the last OwnedString returned by get_field / invoke (see lifetime notes in cysigyr_c.h).
 /// Released by cysigyr_release_thread_buffers().
-[[nodiscard]] std::string* resultScratch() noexcept {
+std::string* resultScratch() noexcept {
     thread_local std::string tlScratch;
     return &tlScratch;
 }
+
+} // namespace cysigyr::cabi
+
+namespace {
+
+using namespace cysigyr;
+using namespace cysigyr::cabi;
+
+/// A callable implemented in C: the vtable and target given to cysigyr_callable_create.
+struct CCallableTarget {
+    const cysigyr_callable_vtable_t* vtable = nullptr;
+    void* target = nullptr;
+
+    static cysokl::Result<Variant> call(void* self, cysokl::Span<const Variant> args) noexcept {
+        const auto* bridge = static_cast<const CCallableTarget*>(self);
+        if (args.size() > kMaxCallArgs) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Too many arguments for a C callable");
+        }
+        try {
+            std::array<cysigyr_variant_t, kMaxCallArgs> cArgs{};
+            for (usize i = 0; i < args.size(); ++i) {
+                toCVariant(args[i], cArgs[i], nullptr, CValue::Borrowed); // `args` outlive the call
+            }
+            cysigyr_variant_t out{};
+            out.kind = CYSIGYR_VARIANT_VOID;
+            const cysigyr_status_t st = bridge->vtable->call(bridge->target, cArgs.data(), args.size(), &out);
+            Variant result = fromCVariant(out, CValue::Owned); // copies the string, adopts the callable
+            if (st != CYSIGYR_OK) {
+                return toStatus(st);
+            }
+            return result;
+        } catch (...) {
+            return cysokl::Status(cysokl::ErrorCode::Internal, "C callable bridge failed");
+        }
+    }
+
+    static void destroy(void* self) noexcept {
+        auto* bridge = static_cast<CCallableTarget*>(self);
+        if (bridge->vtable->destroy != nullptr) {
+            bridge->vtable->destroy(bridge->target);
+        }
+        delete bridge;
+    }
+
+    static constexpr ScriptCallableOps kOps{&call, &destroy, nullptr};
+};
 
 /// Per-thread JSON of the last schema size query (two-step protocol of cysigyr_export_schema_json).
 struct SchemaCache {
@@ -438,7 +513,7 @@ cysigyr_status_t cysigyr_get_field(const cysigyr_registry_t* reg, cysigyr_type_i
         if (res.failed()) {
             return mapStatus(res.status());
         }
-        toCVariant(res.value(), *out_value, resultScratch());
+        toCVariant(res.value(), *out_value, resultScratch(), CValue::Owned);
         return CYSIGYR_OK;
     } catch (...) {
         return CYSIGYR_ERR_INTERNAL;
@@ -478,7 +553,7 @@ cysigyr_status_t cysigyr_invoke_method(const cysigyr_registry_t* reg, cysigyr_ty
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch());
+            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
 #else
@@ -515,7 +590,7 @@ cysigyr_status_t cysigyr_invoke_static(const cysigyr_registry_t* reg, cysigyr_ty
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch());
+            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
 #else
@@ -548,7 +623,7 @@ cysigyr_status_t cysigyr_connect_signal(const cysigyr_registry_t* reg, cysigyr_t
             const size_t n = cppArgs.size() < MethodMeta::kMaxParams ? cppArgs.size() : MethodMeta::kMaxParams;
             for (size_t i = 0; i < n; ++i) {
                 // Direct views: the emitted Variants outlive this callback, so each string arg keeps its own bytes.
-                toCVariant(cppArgs[i], cArgs[i], nullptr);
+                toCVariant(cppArgs[i], cArgs[i], nullptr, CValue::Borrowed);
             }
             b->callback(b->userData, cArgs.data(), n);
         };
@@ -618,6 +693,86 @@ cysigyr_status_t cysigyr_emit_signal(const cysigyr_registry_t* reg, cysigyr_type
     (void)arg_count;
     return CYSIGYR_ERR_NOT_SUPPORTED;
 #endif
+}
+
+cysigyr_callable_t* cysigyr_callable_create(const cysigyr_callable_vtable_t* vtable, void* target) noexcept {
+    if (vtable == nullptr || vtable->call == nullptr) {
+        if (vtable != nullptr && vtable->destroy != nullptr) {
+            vtable->destroy(target);
+        }
+        return nullptr;
+    }
+    auto* bridge = new (std::nothrow) CCallableTarget{vtable, target};
+    if (bridge == nullptr) {
+        if (vtable->destroy != nullptr) {
+            vtable->destroy(target);
+        }
+        return nullptr;
+    }
+    auto created = ScriptCallable::create(CCallableTarget::kOps, bridge); // destroys the bridge on failure
+    if (created.failed()) {
+        return nullptr;
+    }
+    return reinterpret_cast<cysigyr_callable_t*>(created.value().detach());
+}
+
+void cysigyr_callable_retain(cysigyr_callable_t* callable) noexcept {
+    if (callable != nullptr) {
+        static_cast<void>(ScriptCallable::borrow(reinterpret_cast<detail::ScriptCallableBlock*>(callable)).detach());
+    }
+}
+
+void cysigyr_callable_release(cysigyr_callable_t* callable) noexcept {
+    // Adopting the reference and dropping the handle releases it.
+    static_cast<void>(ScriptCallable::adopt(reinterpret_cast<detail::ScriptCallableBlock*>(callable)));
+}
+
+void cysigyr_callable_invalidate(cysigyr_callable_t* callable) noexcept {
+    if (callable != nullptr) {
+        reinterpret_cast<detail::ScriptCallableBlock*>(callable)->valid.store(0, std::memory_order_release);
+    }
+}
+
+bool cysigyr_callable_is_valid(const cysigyr_callable_t* callable) noexcept {
+    return callable != nullptr &&
+           reinterpret_cast<const detail::ScriptCallableBlock*>(callable)->valid.load(std::memory_order_acquire) != 0;
+}
+
+cysigyr_status_t cysigyr_callable_call(const cysigyr_callable_t* callable, const cysigyr_variant_t* args,
+                                       size_t arg_count, cysigyr_variant_t* out_result) noexcept {
+    try {
+        if (callable == nullptr || arg_count > kMaxCallArgs || (arg_count > 0 && args == nullptr)) {
+            return CYSIGYR_ERR_INVALID_ARG;
+        }
+        const ScriptCallable handle =
+            ScriptCallable::borrow(const_cast<detail::ScriptCallableBlock*>(
+                reinterpret_cast<const detail::ScriptCallableBlock*>(callable)));
+        std::array<Variant, kMaxCallArgs> cppArgs{};
+        for (size_t i = 0; i < arg_count; ++i) {
+            cppArgs[i] = fromCVariant(args[i], CValue::Borrowed);
+        }
+        auto res = handle.call(cysokl::Span<const Variant>(cppArgs.data(), arg_count));
+        if (res.failed()) {
+            return mapStatus(res.status());
+        }
+        if (out_result != nullptr) {
+            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
+        }
+        return CYSIGYR_OK;
+    } catch (...) {
+        return CYSIGYR_ERR_INTERNAL;
+    }
+}
+
+void cysigyr_variant_release(cysigyr_variant_t* value) noexcept {
+    if (value == nullptr) {
+        return;
+    }
+    if (value->kind == CYSIGYR_VARIANT_CALLABLE) {
+        cysigyr_callable_release(value->value.callable);
+    }
+    std::memset(value, 0, sizeof(*value));
+    value->kind = CYSIGYR_VARIANT_VOID;
 }
 
 cysigyr_status_t cysigyr_export_schema_json(const cysigyr_registry_t* reg, char* buffer, size_t buffer_size,

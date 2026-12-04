@@ -27,11 +27,17 @@
 #endif
 #endif
 
-// ABI guard (see AbiGuard.h): every object file that includes a CySigyr header records the flag values,
-// so linking objects built with different values fails with LNK2038 naming the flag.
+/// Layout epoch of the metadata structures and of the script contract vtables. Bumped when they change in a way
+/// that silently breaks binaries built against older headers (2: CySigyr 0.2, script attributes, callables,
+/// container ops, execution contexts, asynchronous debugging).
+#define CYSIGYR_ABI_EPOCH 2
+
+// ABI guard (see AbiGuard.h): every object file that includes a CySigyr header records the flag values and the
+// ABI epoch, so linking objects built with different values fails with LNK2038 naming the flag.
 #if CYSIGYR_ENABLED && defined(_MSC_VER)
 #define CYSIGYR_CONFIG_STR_IMPL(x) #x
 #define CYSIGYR_CONFIG_STR(x) CYSIGYR_CONFIG_STR_IMPL(x)
+#pragma detect_mismatch("CYSIGYR_ABI_EPOCH", CYSIGYR_CONFIG_STR(CYSIGYR_ABI_EPOCH))
 #pragma detect_mismatch("CYSIGYR_WITH_EDITOR_META", CYSIGYR_CONFIG_STR(CYSIGYR_WITH_EDITOR_META))
 #pragma detect_mismatch("CYSIGYR_WITH_SCRIPT_BINDINGS", CYSIGYR_CONFIG_STR(CYSIGYR_WITH_SCRIPT_BINDINGS))
 #pragma detect_mismatch("CYSIGYR_WITH_SERIALIZATION_META", CYSIGYR_CONFIG_STR(CYSIGYR_WITH_SERIALIZATION_META))

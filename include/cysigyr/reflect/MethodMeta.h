@@ -26,6 +26,9 @@ struct ParamMeta {
     TypeId typeId{};
     bool hasDefault = false;
     Variant defaultValue{};
+    /// Signature of a ScriptFunction<R(Args...)> parameter (typeId is then cysigyr.Callable), nullptr otherwise.
+    /// Static storage.
+    const CallableSignature* callable = nullptr;
 };
 
 struct MethodMeta {
@@ -41,6 +44,9 @@ struct MethodMeta {
     MethodFlags flags = MethodFlags::None;
     cysokl::SmallVector<ParamMeta, 8> params;
     ThunkFn thunk = nullptr;
+    /// Signature of a ScriptFunction<R(Args...)> return type, nullptr otherwise. Static storage.
+    const CallableSignature* returnCallable = nullptr;
+    ScriptAttributeSet scriptAttributes{}; ///< Script-facing attributes (script.name, deprecated, ...).
 
 #if CYSIGYR_WITH_EDITOR_META
     EditorMeta editor{};

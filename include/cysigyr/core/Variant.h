@@ -4,7 +4,8 @@
 // Zero heap allocation for: void, bool, i8..i64, u8..u64, f32, f64, cysokl::Name, cysokl::Uuid,
 // EntityHandle, Vec2f, Vec3f, Vec4f, Quatf, DVec3 (24B!), std::string_view, short owned strings
 // (<= 23 bytes), Enum (TypeId + i64), TypedPtr/ConstTypedPtr (TypeId + ptr), and any custom
-// trivially copyable POD <= 16 bytes (alignof <= 8).
+// trivially copyable POD <= 16 bytes (alignof <= 8), and ScriptCallable (reference-counted handle: copying it
+// is an atomic increment, never an allocation).
 //
 // Larger or non-trivial user types transparently fall back to a CySokl-allocated HeapBox.
 //
@@ -15,6 +16,7 @@
 #pragma once
 
 #include "cysigyr/core/AnyView.h"
+#include "cysigyr/core/ScriptCallable.h"
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Version.h"
 #include "cysokl/memory/AlignedAlloc.h"
@@ -62,6 +64,8 @@ enum class VariantKind : u8 {
     ConstTypedPtr,
     InlinePod,
     HeapObject,
+    /// ScriptCallable handle (0.2). Appended: the values of the kinds above are unchanged.
+    Callable,
 };
 
 struct TypedPtrValue {
@@ -165,16 +169,26 @@ const VariantHeapOps* heapOpsFor() noexcept {
     return &VariantHeapBoxOps<T>::kOps;
 }
 
-template <typename T>
-void* allocateHeapBox(const T& value, TypeId id) noexcept {
+template <typename T, typename U = const T&>
+void* allocateHeapBox(U&& value, TypeId id) noexcept {
     void* mem = cysokl::alignedAlloc(sizeof(VariantHeapBox<T>), VariantHeapBoxOps<T>::kAlign);
     if (mem == nullptr) {
         return nullptr;
     }
     auto* box = new (mem) VariantHeapBox<T>{VariantHeapBoxHeader{heapOpsFor<T>(), id}, {}};
-    std::construct_at(reinterpret_cast<T*>(box->payload), value);
+    std::construct_at(reinterpret_cast<T*>(box->payload), std::forward<U>(value));
     return box;
 }
+
+/// Built-in Variant kinds that fromValue stores without a HeapObject box.
+template <typename T>
+inline constexpr bool kIsVariantScalar =
+    std::is_same_v<T, bool> || std::is_same_v<T, i8> || std::is_same_v<T, i16> || std::is_same_v<T, i32> ||
+    std::is_same_v<T, i64> || std::is_same_v<T, u8> || std::is_same_v<T, u16> || std::is_same_v<T, u32> ||
+    std::is_same_v<T, u64> || std::is_same_v<T, f32> || std::is_same_v<T, f64> || std::is_same_v<T, cysokl::Name> ||
+    std::is_same_v<T, cysokl::Uuid> || std::is_same_v<T, EntityHandle> || std::is_same_v<T, Vec2f> ||
+    std::is_same_v<T, Vec3f> || std::is_same_v<T, Vec4f> || std::is_same_v<T, Quatf> || std::is_same_v<T, DVec3> ||
+    std::is_same_v<T, std::string_view>;
 
 struct HeapStringBox {
     usize length = 0;
@@ -186,6 +200,18 @@ struct HeapStringBox {
 CYSIGYR_API HeapStringBox* allocHeapString(std::string_view text) noexcept;
 CYSIGYR_API void freeHeapString(HeapStringBox* box) noexcept;
 
+} // namespace detail
+
+class Variant;
+
+namespace detail {
+/// True when Variant::fromValue(T) allocates a HeapObject box (non-trivial or large user types).
+template <typename T>
+inline constexpr bool kVariantBoxesOnHeap =
+    !std::is_same_v<T, Variant> && !kIsVariantScalar<T> && !std::is_same_v<T, std::string> &&
+    !std::is_same_v<T, cysokl::String> && !std::is_same_v<T, const char*> && !kIsNonFixedInteger<T> &&
+    !std::is_enum_v<T> && !std::is_pointer_v<T> && !std::is_same_v<T, ScriptCallable> && !IsScriptFunction<T>::value &&
+    !(std::is_trivially_copyable_v<T> && sizeof(T) <= 16 && alignof(T) <= 8);
 } // namespace detail
 
 /// 32-byte SBO zero-allocation dynamic value container.
@@ -264,6 +290,9 @@ public:
     Variant(const char* s) noexcept : Variant(s != nullptr ? std::string_view(s) : std::string_view{}) {}
     Variant(char* s) noexcept : Variant(static_cast<const char*>(s)) {}
     Variant(const std::string& s) noexcept { initOwnedString(std::string_view(s)); }
+    /// A null callable makes a Void Variant.
+    Variant(const ScriptCallable& c) noexcept { initCallable(ScriptCallable(c)); }
+    Variant(ScriptCallable&& c) noexcept { initCallable(std::move(c)); }
 
     /// `long` / `long long` (whichever is not a fixed-width alias here) map to the same-size fixed-width kind.
     template <typename T>
@@ -336,16 +365,12 @@ public:
         using Bare = std::remove_cvref_t<T>;
         if constexpr (std::is_same_v<Bare, Variant>) {
             return value;
-        } else if constexpr (std::is_same_v<Bare, bool> || std::is_same_v<Bare, i8> || std::is_same_v<Bare, i16> ||
-                             std::is_same_v<Bare, i32> || std::is_same_v<Bare, i64> || std::is_same_v<Bare, u8> ||
-                             std::is_same_v<Bare, u16> || std::is_same_v<Bare, u32> || std::is_same_v<Bare, u64> ||
-                             std::is_same_v<Bare, f32> || std::is_same_v<Bare, f64> ||
-                             std::is_same_v<Bare, cysokl::Name> || std::is_same_v<Bare, cysokl::Uuid> ||
-                             std::is_same_v<Bare, EntityHandle> || std::is_same_v<Bare, Vec2f> ||
-                             std::is_same_v<Bare, Vec3f> || std::is_same_v<Bare, Vec4f> ||
-                             std::is_same_v<Bare, Quatf> || std::is_same_v<Bare, DVec3> ||
-                             std::is_same_v<Bare, std::string_view>) {
+        } else if constexpr (detail::kIsVariantScalar<Bare>) {
             return Variant(value);
+        } else if constexpr (std::is_same_v<Bare, ScriptCallable>) {
+            return Variant(value);
+        } else if constexpr (detail::IsScriptFunction<Bare>::value) {
+            return Variant(value.callable());
         } else if constexpr (std::is_same_v<Bare, std::string>) {
             return fromOwnedString(value);
         } else if constexpr (std::is_same_v<Bare, cysokl::String>) {
@@ -398,7 +423,21 @@ public:
     template <typename T>
     [[nodiscard]] static Variant fromHeapObject(const T& value, TypeId id) noexcept {
         Variant v;
-        void* box = detail::allocateHeapBox(value, id);
+        void* box = detail::allocateHeapBox<T>(value, id);
+        if (box != nullptr) {
+            v.kind_ = VariantKind::HeapObject;
+            v.flags_ = kFlagHeapAllocated;
+            std::memcpy(v.storage_, &box, sizeof(void*));
+        }
+        return v;
+    }
+
+    /// Like fromHeapObject, moving `value` into the box instead of copying it.
+    template <typename T>
+        requires(!std::is_lvalue_reference_v<T> && std::is_nothrow_move_constructible_v<T>)
+    [[nodiscard]] static Variant fromHeapObjectMoved(T&& value, TypeId id) noexcept {
+        Variant v;
+        void* box = detail::allocateHeapBox<T>(std::move(value), id);
         if (box != nullptr) {
             v.kind_ = VariantKind::HeapObject;
             v.flags_ = kFlagHeapAllocated;
@@ -497,6 +536,8 @@ public:
             return std::nullopt;
         } else if constexpr (std::is_same_v<Bare, EnumValue>) {
             return kind_ == VariantKind::Enum ? std::optional<EnumValue>(loadPod<EnumValue>()) : std::nullopt;
+        } else if constexpr (std::is_same_v<Bare, ScriptCallable>) {
+            return kind_ == VariantKind::Callable ? std::optional<ScriptCallable>(*callablePtr()) : std::nullopt;
         } else if constexpr (std::is_enum_v<Bare>) {
             if (kind_ == VariantKind::Enum) {
                 const auto e = loadPod<EnumValue>();
@@ -621,11 +662,69 @@ public:
                 return cysokl::Name(*sv);
             }
             return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant is not convertible to Name");
+        } else if constexpr (std::is_same_v<Bare, ScriptCallable>) {
+            // A Void Variant (a script passing nil for an optional callback) is an empty callable.
+            if (kind_ == VariantKind::Callable) {
+                return *callablePtr();
+            }
+            if (kind_ == VariantKind::Void) {
+                return ScriptCallable{};
+            }
+            return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant is not a callable");
+        } else if constexpr (detail::IsScriptFunction<Bare>::value) {
+            auto callable = extract<ScriptCallable>();
+            if (callable.failed()) {
+                return callable.status();
+            }
+            return Bare(std::move(callable).value());
         } else {
             if (auto exact = tryGet<Bare>()) {
                 return *exact;
             }
+            if constexpr (HasCanonicalTypeName<Bare> && std::is_copy_constructible_v<Bare>) {
+                // A pointer view (TypedPtr / ConstTypedPtr) of exactly this type: copy the target.
+                if (kind_ == VariantKind::TypedPtr || kind_ == VariantKind::ConstTypedPtr) {
+                    if (const Bare* target = tryView<Bare>()) {
+                        return *target;
+                    }
+                }
+            }
             return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant type mismatch");
+        }
+    }
+
+    /// Zero-copy access to a T held by this Variant: the payload of a HeapObject box, the target of a
+    /// TypedPtr / ConstTypedPtr, or the bytes of an InlinePod, when the TypeId is exactly T's. nullptr otherwise.
+    /// Valid while this Variant (and, for pointers, the pointee) lives and is not modified.
+    template <typename T>
+        requires HasCanonicalTypeName<T>
+    [[nodiscard]] const T* tryView() const noexcept {
+        using Bare = std::remove_cvref_t<T>;
+        constexpr TypeId kId = TypeId::of<Bare>();
+        switch (kind_) {
+        case VariantKind::HeapObject: {
+            const auto* box = loadHeapBoxHeader();
+            if (box != nullptr && box->typeId == kId) {
+                return static_cast<const detail::VariantHeapBox<Bare>*>(static_cast<const void*>(box))->objectPtr();
+            }
+            return nullptr;
+        }
+        case VariantKind::TypedPtr: {
+            const auto p = loadPod<TypedPtrValue>();
+            return p.typeId == kId ? static_cast<const Bare*>(p.ptr) : nullptr;
+        }
+        case VariantKind::ConstTypedPtr: {
+            const auto p = loadPod<ConstTypedPtrValue>();
+            return p.typeId == kId ? static_cast<const Bare*>(p.ptr) : nullptr;
+        }
+        case VariantKind::InlinePod:
+            if constexpr (std::is_trivially_copyable_v<Bare> && sizeof(Bare) <= kInlinePodMax && alignof(Bare) <= 8) {
+                if (size_ == sizeof(Bare) && inlinePodTypeId() == kId) {
+                    return std::launder(reinterpret_cast<const Bare*>(storage_));
+                }
+            }
+            return nullptr;
+        default: return nullptr;
         }
     }
 
@@ -672,6 +771,23 @@ private:
         void* ptr = nullptr;
         std::memcpy(&ptr, storage_, sizeof(void*));
         return static_cast<detail::VariantHeapBoxHeader*>(ptr);
+    }
+
+    [[nodiscard]] const ScriptCallable* callablePtr() const noexcept {
+        return std::launder(reinterpret_cast<const ScriptCallable*>(storage_));
+    }
+
+    void initCallable(ScriptCallable&& c) noexcept {
+        if (c.isNull()) {
+            return; // Void
+        }
+        // Heap flag: copies and destruction take the out-of-line slow path (retain / release), so the inline
+        // fast path of every other kind is unchanged.
+        kind_ = VariantKind::Callable;
+        flags_ = kFlagHeapAllocated;
+        size_ = static_cast<u16>(sizeof(ScriptCallable));
+        aux_ = 0;
+        ::new (static_cast<void*>(storage_)) ScriptCallable(std::move(c));
     }
 
     [[nodiscard]] const detail::HeapStringBox* loadHeapStringBox() const noexcept {
@@ -738,5 +854,15 @@ private:
 
 static_assert(sizeof(Variant) == 32 && alignof(Variant) == 8,
               "CySigyr ABI contract: Variant must be exactly 32 bytes (8-byte aligned)");
+
+inline cysokl::Result<Variant> ScriptCallable::call(cysokl::Span<const Variant> args) const noexcept {
+    if (block_ == nullptr) {
+        return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Null ScriptCallable");
+    }
+    if (block_->valid.load(std::memory_order_acquire) == 0) {
+        return cysokl::Status(cysokl::ErrorCode::InvalidState, "ScriptCallable was invalidated (its script is gone)");
+    }
+    return block_->ops->call(block_->target, args);
+}
 
 } // namespace cysigyr

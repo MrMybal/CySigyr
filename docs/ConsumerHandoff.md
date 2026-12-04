@@ -1,6 +1,6 @@
 # Consumer Handoff — CyngineCore, CyngineEditor, CyngineBuild & External Scripting Plugins
 
-Contract offered by **CySigyr 0.1.0** to all downstream Cyngine layers and future external scripting plugins. Everything described here is implemented, validated (see [Validation.md](Validation.md)), and installed by `cmake --install <build> --prefix <prefix>`.
+Contract offered by **CySigyr 0.2.0** to all downstream Cyngine layers and future external scripting plugins. Everything described here is implemented, validated (see [Validation.md](Validation.md)), and installed by `cmake --install <build> --prefix <prefix>`.
 
 ---
 
@@ -9,7 +9,7 @@ Contract offered by **CySigyr 0.1.0** to all downstream Cyngine layers and futur
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySigyr 0.1 CONFIG REQUIRED) # SameMajorVersion compatibility
+find_package(CySigyr 0.2 CONFIG REQUIRED) # SameMajorVersion compatibility
 
 # Full reflection + multi-runtime ScriptContract + C ABI:
 target_link_libraries(MyModule PUBLIC CySigyr::CySigyr)
@@ -18,7 +18,7 @@ target_link_libraries(MyModule PUBLIC CySigyr::CySigyr)
 target_link_libraries(MyPureCppGame PRIVATE CySigyr::Headers)       # CYSIGYR_ENABLED=0 (0 runtime binary!)
 target_link_libraries(MyCore PRIVATE CySigyr::Core)                 # TypeRegistry + Variant + SchemaExporter
 target_link_libraries(MyScriptPlugin PRIVATE CySigyr::ScriptContract) # IScriptRuntime + ScriptHost
-target_link_libraries(MyFfiBridge PRIVATE CySigyr::CAbi)            # pure C99/C11 cysigyr_c.h
+target_link_libraries(MyFfiBridge PRIVATE CySigyr::CAbi)            # pure C99/C11 cysigyr_c.h (+ cysigyr_script_c.h)
 ```
 
 Build & install:
@@ -108,6 +108,8 @@ Pinned ABI contracts (`tests/Contracts.cpp`):
 - `sizeof(ModuleId) == 8`, `sizeof(FieldId) == 4`, `sizeof(MethodId) == 8`, `sizeof(SignalId) == 8`.
 - Field access without copy: every field not reached through a virtual base has a byte offset (`FieldMeta::offset`, standard-layout or not). `FieldMeta::view` / `TypeRegistry::fieldView(instance, "place.x")` return typed views (0 allocations, whatever the field size); `getFieldPath` / `setFieldPath` read and write through dotted paths.
 - `cysokl::String` fields are text in `Variant` (like `std::string`); `cysokl::Vector<T>` fields are named `cysokl.Vector<T>` and expose `FieldMeta::sequence` (`SequenceOps`: count, typed element views, resize).
+- 0.2: `cysokl::HashMap<K, V>` fields are named `cysokl.HashMap<K,V>` and expose `FieldMeta::map` (`MapOps`: count, lookup from a `Variant` key without allocation for string keys, insert / assign, erase, clear, allocation-free `forEach`). Every `cysokl::Vector` / `cysokl::HashMap` used by a reflected field, parameter or return type is also registered as a synthetic `TypeMeta` (`TypeFlags::Sequence` / `TypeFlags::Map`, `sequence` / `map` / `boxing` ops, schema entry): the first module that declares it owns it, the others take over when it unloads.
+- 0.2: `VariantKind::Callable` (`ScriptCallable`, a reference-counted handle): copying it is an atomic increment, no allocation. `const T&` parameters of boxed types bind directly to the argument's box or pointer view (no copy).
 - Measured hot-path latencies: `FieldMeta::get/set` 4.9–12.3 ns/op, `MethodMeta::invoke` 35.5 ns/op, `Signal::emit` 19–20 ns/op — all verified **0 heap allocations**.
 
 ---
@@ -124,6 +126,9 @@ Pinned ABI contracts (`tests/Contracts.cpp`):
 - **Unified Script Debugger**:
   - Implement `cysigyr::IScriptDebugHook` once in `CyngineEditor` and attach it via `ScriptHost::setDebugHook(&editorHook)`.
   - Works uniformly for both text languages (`ScriptBreakpoint::line`) and visual graphs (`ScriptBreakpoint::nodeId`).
+  - 0.2, DAP model: return `true` from `supportsAsyncStops()`; runtimes with `ScriptRuntimeCapabilities::AsyncDebugging` then park the stopped thread and call `onStopped` instead of blocking in `onBreakpoint`. Serve the debugger from its own thread through the runtime (`debugThreads`, `stackTrace`, `scopes`, `variables`, `evaluate`, `debugResume`, `debugPause`) and `ScriptHost::setSourceBreakpoints` / `setExceptionBreakMode`. See [ScriptRuntimeContract.md](ScriptRuntimeContract.md#asynchronous-debugging-dap-model).
+  - Diagnostics carry a range (`endLine`, `endColumn`) and a stable `code` for squiggles and suppression.
+- **Script-facing names**: `FieldMeta`, `MethodMeta`, `SignalMeta`, `TypeMeta` and `EnumMeta` carry `scriptAttributes` (`script.name`, `script.library`, `script.hidden`, `deprecated`, `deprecated.since`, `deprecated.replacement`), exported as `"scriptAttributes"` in the schema; `TypeFlags::Namespace` marks static-only function groups.
 
 ---
 
@@ -151,11 +156,14 @@ Optional integrations remain `OFF` by default until explicitly enabled by `Cyngi
    - Implement `cysigyr::IScriptRuntime` and register on the host's `ScriptHost`.
    - Use `TypeRegistry` (`findType`, `getField`, `setField`, `invoke`, `invokeStatic`, `connectSignal`, `emitSignal`) to bridge script calls to C++ without writing per-class boilerplate.
    - Enforce `ScriptExecutionLimits` (`maxInstructions`, `maxMemoryBytes`, `maxCallDepth`, `maxExecutionTimeUs`, `allowFileIo/Network/NativeFfi`) and report violations via `IScriptDebugHook::onLimitExceeded`.
+   - 0.2: enforce them **per execution context** (`ScriptLoadRequest::context`, `setContextLimits` / `clearContextLimits`) and declare `ScriptRuntimeCapabilities::ExecutionContexts`; without it, `ScriptHost` refuses every context but the default one (`NotSupported`).
+   - 0.2: hand script closures to C++ as `ScriptCallable`s (`ScriptCallable::create(ops, target)`), keep them per module and `invalidate()` them when the module unloads or hot-reloads and on shutdown. A callable runs under the limits of its creator's context, whoever calls it. C++ APIs take and return `ScriptFunction<R(Args...)>`.
    - Implement `onModuleUnregistered(ModuleId)` to drop cached `TypeMeta*` pointers and disconnect module-owned script callbacks. `ScriptHost` also forwards individual type removals as module invalidation. Only registry listeners (`IModuleLifecycleListener`) expose the finer `onTypeUnregistered(TypeId, ModuleId)` callback.
    - `TypeRegistry::generation()` changes on every registration change (values are unique process-wide): compare it to know whether cached bindings or an exported schema are still current.
    - Prefer `findTypeShared` or the `declaringType` member of lookup results when a cached pointer may outlive a concurrent `unregisterModule`. Hot paths can dispatch by id: `getField/setField(FieldId)`, `invoke/invokeConst(MethodId)`.
 2. **Non-C++ / Managed FFI plugins (C# / .NET, Rust, Zig, Python, WASM host)**:
    - Link `CySigyr::CAbi` (`cysigyr_cabi.dll` / `libcysigyr_cabi.so`) and bind `include/cysigyr/c_api/cysigyr_c.h` (pure C99/C11).
+   - 0.2: callables cross the ABI (`cysigyr_callable_*`; a callable in a variant the library writes is owned by the caller, one it reads is borrowed). `include/cysigyr/c_api/cysigyr_script_c.h` drives a `ScriptHost` from C (contexts and limits, load, hot reload, unload, `invoke_export`, `tick`); the engine registers the C++ runtimes and hands the host over with `cysigyr_script_host_from_cpp`.
    - Consume `.cysigyr.json` (via `cysigyr_export_schema_json` or `SchemaExporter::exportJson`) to auto-generate typed bindings (`.d.luau`, `.cs`, Rust traits, Nodal palettes).
 
 ---
@@ -167,4 +175,6 @@ Optional integrations remain `OFF` by default until explicitly enabled by `Cyngi
 | `TypeRegistry` lookups, `registerType/Enum`, `unregisterModule` (`std::shared_mutex`; metadata held by `shared_ptr`, dispatch keeps it alive for the call) | Mutating the same reflected C++ object instance concurrently via `setField` / `invoke` |
 | `ScriptHost` runtime registration, script routing, `onModuleUnregistered` (runtimes are called **outside** the host locks, so they may call back into the host) | `Signal<Args...>` `connect` / `disconnect` concurrent with `emit` on the same signal instance from **another thread** (re-entrant connect/disconnect from a callback on the emitting thread is safe) |
 | `SchemaExporter::exportJson` / `captureSnapshot` (works on shared snapshots of the registry) | Raw `const TypeMeta*` from `findType()` used while another thread unregisters its module |
+| `ScriptCallable` copies, calls and `invalidate()` from any thread (atomic reference count and validity flag; a call already past the validity check may still run) | A runtime's `ScriptCallableOps::call` racing with its own teardown (the runtime checks its liveness under its own lock) |
+| `ScriptDebugGate` (`park`, `resume`, `runOnStoppedThread`, `requestPause`, `close`) | |
 | C ABI signal callbacks: string arguments point into the emitted values (valid during the callback) | `cysigyr_get_field` / `cysigyr_invoke_*` string results (per-thread buffer, valid until the next such call on the same thread) |

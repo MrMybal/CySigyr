@@ -54,10 +54,16 @@ struct TypeMeta {
     cysokl::SmallVector<BaseClassMeta, 4> bases;
     TypeFactoryOps factory{};
     std::vector<FieldMeta> fields;
+    /// Synthetic container types (TypeFlags::Sequence / TypeFlags::Map): element / keyed access.
+    const SequenceOps* sequence = nullptr;
+    const MapOps* map = nullptr;
+    /// Copy / move an instance into a Variant (nullptr when the type is not copy-constructible).
+    const BoxingOps* boxing = nullptr;
 
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
     std::vector<MethodMeta> methods;
     std::vector<SignalMeta> signals;
+    ScriptAttributeSet scriptAttributes{}; ///< Script-facing attributes (script.name, script.library, ...).
 #endif
 
 #if CYSIGYR_WITH_EDITOR_META
@@ -82,6 +88,23 @@ struct TypeMeta {
 #endif
 
     [[nodiscard]] bool canCreate() const noexcept { return factory.create != nullptr && factory.destroy != nullptr; }
+
+    /// Copy of `instance` in a Variant tagged with this type (Void when the type has no boxing or the view is not
+    /// of this type).
+    [[nodiscard]] Variant boxCopy(AnyView instance) const noexcept {
+        if (boxing == nullptr || boxing->copy == nullptr || !instance.isValid() || instance.typeId() != id) {
+            return Variant{};
+        }
+        return boxing->copy(instance.rawPtr(), id);
+    }
+
+    /// Moves `instance` into a Variant (it is left moved-from). Void when not supported.
+    [[nodiscard]] Variant boxMove(AnyMutView instance) const noexcept {
+        if (boxing == nullptr || boxing->move == nullptr || !instance.isValid() || instance.typeId() != id) {
+            return Variant{};
+        }
+        return boxing->move(instance.rawPtr(), id);
+    }
 
     /// Allocates and default-constructs an instance of this type (must be released via destroyInstance).
     [[nodiscard]] CYSIGYR_API AnyMutView createInstance() const noexcept;

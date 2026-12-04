@@ -7,6 +7,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace cysigyr {
 
@@ -32,7 +34,43 @@ void freeHeapString(HeapStringBox* box) noexcept {
     }
 }
 
+ScriptCallableBlock* createScriptCallableBlock(const ScriptCallableOps* ops, void* target) noexcept {
+    auto* block = new (std::nothrow) ScriptCallableBlock{};
+    if (block != nullptr) {
+        block->ops = ops;
+        block->target = target;
+    }
+    return block;
+}
+
+void destroyScriptCallableBlock(ScriptCallableBlock* block) noexcept {
+    if (block == nullptr) {
+        return;
+    }
+    if (block->ops != nullptr && block->ops->destroy != nullptr) {
+        block->ops->destroy(block->target);
+    }
+    delete block;
+}
+
 } // namespace detail
+
+cysokl::Result<ScriptCallable> ScriptCallable::create(const ScriptCallableOps& ops, void* target) noexcept {
+    if (ops.call == nullptr) {
+        if (ops.destroy != nullptr) {
+            ops.destroy(target);
+        }
+        return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "ScriptCallableOps::call is required");
+    }
+    detail::ScriptCallableBlock* block = detail::createScriptCallableBlock(&ops, target);
+    if (block == nullptr) {
+        if (ops.destroy != nullptr) {
+            ops.destroy(target);
+        }
+        return cysokl::Status(cysokl::ErrorCode::OutOfMemory, "ScriptCallable allocation failed");
+    }
+    return ScriptCallable::adopt(block);
+}
 
 void Variant::copyHeapFrom(const Variant& other) noexcept {
     kind_ = VariantKind::Void;
@@ -60,6 +98,8 @@ void Variant::copyHeapFrom(const Variant& other) noexcept {
                 std::memcpy(storage_, &cloned, sizeof(void*));
             }
         }
+    } else if (other.kind_ == VariantKind::Callable) {
+        initCallable(ScriptCallable(*other.callablePtr())); // retain: no allocation
     }
 }
 
@@ -71,6 +111,8 @@ void Variant::destroyHeapSlow() noexcept {
         if (box != nullptr && box->ops != nullptr) {
             box->ops->destroy(box);
         }
+    } else if (kind_ == VariantKind::Callable) {
+        std::destroy_at(std::launder(reinterpret_cast<ScriptCallable*>(storage_))); // release
     }
     flags_ = 0;
 }
@@ -107,6 +149,7 @@ TypeId Variant::typeId() const noexcept {
         const auto* box = loadHeapBoxHeader();
         return box != nullptr ? box->typeId : TypeId{};
     }
+    case VariantKind::Callable: return TypeId::of<ScriptCallable>();
     }
     return TypeId{};
 }
@@ -249,6 +292,8 @@ AnyView Variant::asAnyView() const noexcept {
         }
         return AnyView::fromRaw(box->ops->payload(box), box->typeId);
     }
+    // The storage holds a real ScriptCallable object: a view of it is a valid cysigyr.Callable view.
+    case VariantKind::Callable: return AnyView::fromRaw(callablePtr(), TypeId::of<ScriptCallable>());
     default: return AnyView::fromRaw(storage_, typeId());
     }
 }
@@ -257,7 +302,9 @@ AnyMutView Variant::asAnyMutView() noexcept {
     switch (kind_) {
     case VariantKind::Void:
     case VariantKind::OwnedString:
-    case VariantKind::ConstTypedPtr: return AnyMutView{};
+    case VariantKind::ConstTypedPtr:
+    // Writing a ScriptCallable through a raw view would bypass the reference count.
+    case VariantKind::Callable: return AnyMutView{};
     case VariantKind::TypedPtr: {
         const auto p = loadPod<TypedPtrValue>();
         return AnyMutView::fromRaw(p.ptr, p.typeId);
@@ -323,6 +370,7 @@ bool operator==(const Variant& a, const Variant& b) noexcept {
         }
         return ab->ops->equals(ab, bb);
     }
+    case VariantKind::Callable: return *a.callablePtr() == *b.callablePtr();
     }
     return false;
 }

@@ -6,8 +6,10 @@
 #pragma once
 
 #include "cysigyr/core/AnyView.h"
+#include "cysigyr/core/ArgBinding.h"
 #include "cysigyr/core/Attributes.h"
 #include "cysigyr/core/Config.h"
+#include "cysigyr/core/ScriptFunction.h"
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Variant.h"
 #include "cysigyr/reflect/EnumMeta.h"
@@ -16,6 +18,7 @@
 #include "cysigyr/reflect/SignalMeta.h"
 #include "cysigyr/reflect/TypeMeta.h"
 #include "cysigyr/reflect/TypeRegistry.h"
+#include "cysokl/containers/HashMap.h"
 #include "cysokl/memory/AlignedAlloc.h"
 
 #include <array>
@@ -27,7 +30,58 @@
 #include <type_traits>
 #include <utility>
 
+// Module of the current translation unit (also defined by Macros.h, which includes this header).
+#ifndef CYSIGYR_DETAIL_CURRENT_MODULE_ID
+#if defined(CYSIGYR_CURRENT_MODULE_NAME)
+#define CYSIGYR_DETAIL_CURRENT_MODULE_ID() ::cysigyr::ModuleId::fromName(CYSIGYR_CURRENT_MODULE_NAME)
+#else
+#define CYSIGYR_DETAIL_CURRENT_MODULE_ID() ::cysigyr::kDefaultModuleId
+#endif
+#endif
+
 namespace cysigyr {
+
+namespace detail {
+
+/// "cysokl.HashMap<" + key name + "," + value name + ">", built at compile time.
+template <typename K, typename V>
+struct HashMapTypeName {
+    static constexpr std::string_view kPrefix{"cysokl.HashMap<"};
+    static constexpr std::string_view kKey = canonicalTypeName<K>();
+    static constexpr std::string_view kValue = canonicalTypeName<V>();
+    static constexpr usize kSize = kPrefix.size() + kKey.size() + 1 + kValue.size() + 1;
+
+    static constexpr std::array<char, kSize> build() noexcept {
+        std::array<char, kSize> out{};
+        usize at = 0;
+        for (const char c : kPrefix) {
+            out[at++] = c;
+        }
+        for (const char c : kKey) {
+            out[at++] = c;
+        }
+        out[at++] = ',';
+        for (const char c : kValue) {
+            out[at++] = c;
+        }
+        out[at] = '>';
+        return out;
+    }
+
+    static constexpr std::array<char, kSize> kChars = build();
+};
+
+} // namespace detail
+
+/// cysokl::HashMap<K, V> (default hasher, equality and allocator; key and value with canonical names) is named
+/// "cysokl.HashMap<K,V>", e.g. "cysokl.HashMap<string,i32>".
+template <typename K, typename V>
+    requires(HasCanonicalTypeName<K> && HasCanonicalTypeName<V>)
+struct TypeNameTrait<cysokl::HashMap<K, V>> {
+    static constexpr bool kDefined = true;
+    static constexpr std::string_view name{detail::HashMapTypeName<K, V>::kChars.data(),
+                                           detail::HashMapTypeName<K, V>::kSize};
+};
 
 namespace detail {
 
@@ -136,6 +190,144 @@ inline constexpr SequenceOps kSequenceOps{
     std::is_default_constructible_v<typename SequenceTraits<V>::Element> ? &SequenceTraits<V>::resize : nullptr,
 };
 
+/// Map fields (cysokl::HashMap<K, V>): FieldMeta::map / TypeMeta::map point at one constant MapOps per type.
+template <typename M>
+struct MapTraits {
+    static constexpr bool kIsMap = false;
+};
+
+template <typename K, typename V>
+struct MapTraits<cysokl::HashMap<K, V>> {
+    static constexpr bool kIsMap = HasCanonicalTypeName<K> && HasCanonicalTypeName<V>;
+    using Key = K;
+    using Value = V;
+    using Map = cysokl::HashMap<K, V>;
+    /// String keys are looked up from the Variant's string view: no K is built.
+    static constexpr bool kStringKey = std::is_same_v<K, std::string> || std::is_same_v<K, cysokl::String>;
+
+    template <typename MapT>
+    static auto* lookup(MapT& map, const Variant& key) noexcept {
+        if constexpr (kStringKey) {
+            if (const auto sv = key.asStringView()) {
+                return map.find(*sv);
+            }
+        }
+        auto k = key.template extract<K>();
+        return k.ok() ? map.find(k.value()) : nullptr;
+    }
+
+    static usize size(const void* m) noexcept { return static_cast<const Map*>(m)->size(); }
+    static const void* find(const void* m, const Variant& key) noexcept {
+        return lookup(*static_cast<const Map*>(m), key);
+    }
+    static void* findMut(void* m, const Variant& key) noexcept { return lookup(*static_cast<Map*>(m), key); }
+    static cysokl::Status insertOrAssign(void* m, const Variant& key, const Variant& value) noexcept {
+        auto k = key.template extract<K>();
+        if (k.failed()) {
+            return k.status();
+        }
+        auto v = value.template extract<V>();
+        if (v.failed()) {
+            return v.status();
+        }
+        static_cast<Map*>(m)->insertOrAssign(std::move(k).value(), std::move(v).value());
+        return cysokl::Status::success();
+    }
+    static bool erase(void* m, const Variant& key) noexcept {
+        auto& map = *static_cast<Map*>(m);
+        if constexpr (kStringKey) {
+            if (const auto sv = key.asStringView()) {
+                return map.erase(*sv);
+            }
+        }
+        auto k = key.template extract<K>();
+        return k.ok() && map.erase(k.value());
+    }
+    static void clear(void* m) noexcept { static_cast<Map*>(m)->clear(); }
+    static void forEach(const void* m, MapOps::ConstVisitor visitor) noexcept {
+        for (const auto entry : *static_cast<const Map*>(m)) {
+            if (!visitor(&entry.key, &entry.value)) {
+                return;
+            }
+        }
+    }
+    static void forEachMut(void* m, MapOps::Visitor visitor) noexcept {
+        for (auto entry : *static_cast<Map*>(m)) {
+            if (!visitor(&entry.key, &entry.value)) {
+                return;
+            }
+        }
+    }
+};
+
+template <typename M>
+[[nodiscard]] constexpr MapOps makeMapOps() noexcept {
+    using Traits = MapTraits<M>;
+    MapOps ops{};
+    ops.keyTypeId = TypeId::of<typename Traits::Key>();
+    ops.valueTypeId = TypeId::of<typename Traits::Value>();
+    ops.size = &Traits::size;
+    ops.find = &Traits::find;
+    ops.findMut = &Traits::findMut;
+    if constexpr (std::is_move_constructible_v<typename Traits::Key> &&
+                  std::is_move_constructible_v<typename Traits::Value>) {
+        ops.insertOrAssign = &Traits::insertOrAssign;
+    }
+    ops.erase = &Traits::erase;
+    ops.clear = &Traits::clear;
+    ops.forEach = &Traits::forEach;
+    ops.forEachMut = &Traits::forEachMut;
+    return ops;
+}
+
+template <typename M>
+inline constexpr MapOps kMapOps = makeMapOps<M>();
+
+/// Copy / move of an instance into a Variant tagged with a runtime TypeId (TypeMeta::boxing).
+template <typename T>
+struct BoxingTraits {
+    static constexpr bool kInline = std::is_trivially_copyable_v<T> && sizeof(T) <= Variant::kInlinePodMax &&
+                                    alignof(T) <= 8;
+
+    static Variant copy(const void* instance, TypeId id) noexcept {
+        const T& value = *static_cast<const T*>(instance);
+        if constexpr (kInline) {
+            return Variant::fromInlinePod(value, id);
+        } else {
+            return Variant::fromHeapObject(value, id);
+        }
+    }
+
+    static Variant move(void* instance, TypeId id) noexcept {
+        T& value = *static_cast<T*>(instance);
+        if constexpr (kInline) {
+            return Variant::fromInlinePod(value, id);
+        } else {
+            return Variant::fromHeapObjectMoved(std::move(value), id);
+        }
+    }
+};
+
+template <typename T>
+[[nodiscard]] constexpr BoxingOps makeBoxingOps() noexcept {
+    BoxingOps ops{};
+    // A HeapObject box clones by copy: boxing needs a copyable type.
+    if constexpr (!std::is_abstract_v<T> && std::is_copy_constructible_v<T>) {
+        ops.copy = &BoxingTraits<T>::copy;
+        if constexpr (std::is_nothrow_move_constructible_v<T>) {
+            ops.move = &BoxingTraits<T>::move;
+        }
+    }
+    return ops;
+}
+
+template <typename T>
+inline constexpr BoxingOps kBoxingOps = makeBoxingOps<T>();
+
+template <typename T>
+inline constexpr bool kIsReflectedContainer =
+    SequenceTraits<std::remove_cv_t<T>>::kIsSequence || MapTraits<std::remove_cv_t<T>>::kIsMap;
+
 /// True when BaseT is an unambiguous, NON-virtual base of DerivedT (a static_cast downcast is ill-formed
 /// for virtual and ambiguous bases). A virtual base has no fixed offset, so it cannot be reflected.
 template <typename DerivedT, typename BaseT>
@@ -197,14 +389,95 @@ TypeFactoryOps makeFactoryOps() noexcept {
     return ops;
 }
 
+// --- Synthetic container types ---------------------------------------------------------------------
+// Every cysokl::Vector<T> / cysokl::HashMap<K, V> used as a field, a method parameter or a return type gets a
+// TypeMeta of its own (TypeFlags::Sequence / TypeFlags::Map), so that a runtime can find the container's
+// operations from its TypeId alone. Each module that uses such a type holds one static declaration for it
+// (StaticContainerRegistrar<C, module>), registered like a CYSIGYR_REFLECT: the first module (lowest module id)
+// wins, the others are refused silently (no failure record) and take over when it unloads.
+
+template <typename C>
+[[nodiscard]] TypeMeta makeContainerTypeMeta(std::string_view canonicalName, ModuleId moduleId) {
+    TypeMeta meta{};
+    meta.canonicalName = std::string(canonicalName);
+    meta.id = TypeId::fromName(canonicalName);
+    meta.moduleId = moduleId;
+    meta.size = sizeof(C);
+    meta.alignment = alignof(C);
+    meta.isTriviallyCopyable = std::is_trivially_copyable_v<C>;
+    meta.isTriviallyDestructible = std::is_trivially_destructible_v<C>;
+    meta.factory = makeFactoryOps<C>();
+    meta.boxing = &kBoxingOps<C>;
+    if constexpr (SequenceTraits<C>::kIsSequence) {
+        meta.sequence = &kSequenceOps<C>;
+        meta.flags |= TypeFlags::Sequence;
+    } else {
+        meta.map = &kMapOps<C>;
+        meta.flags |= TypeFlags::Map;
+    }
+    return meta;
+}
+
+template <typename C, u64 ModuleHash>
+struct StaticContainerRegistrar final : StaticDeclaration {
+    StaticContainerRegistrar() noexcept {
+        apply = &applyTo;
+        canonicalName = canonicalTypeName<C>();
+        moduleId = ModuleId::fromValue(ModuleHash);
+        typeId = TypeId::of<C>();
+        isEnum = false;
+        linkStaticDeclaration(*this);
+    }
+
+    ~StaticContainerRegistrar() { unlinkStaticDeclaration(*this); }
+
+    StaticContainerRegistrar(const StaticContainerRegistrar&) = delete;
+    StaticContainerRegistrar& operator=(const StaticContainerRegistrar&) = delete;
+
+    static StaticContainerRegistrar instance;
+
+private:
+    static cysokl::Status applyTo(StaticDeclaration& self, TypeRegistry& registry) {
+        const cysokl::Status status =
+            registry.registerType(makeContainerTypeMeta<C>(self.canonicalName, self.moduleId));
+        // Another module already provides this container type: expected, not a failure worth reporting.
+        if (!status.ok() && status.code() != cysokl::ErrorCode::AlreadyExists) {
+            registry.recordStaticRegistrationFailure(self.canonicalName, status);
+        }
+        return status;
+    }
+};
+
+template <typename C, u64 ModuleHash>
+StaticContainerRegistrar<C, ModuleHash> StaticContainerRegistrar<C, ModuleHash>::instance{};
+
+/// Makes the module declare the container type of `T` (and of its elements, keys and values), if it is one.
+template <typename T, u64 ModuleHash>
+void declareContainer() noexcept {
+    using Bare = std::remove_cvref_t<T>;
+    if constexpr (SequenceTraits<Bare>::kIsSequence) {
+        static_cast<void>(&StaticContainerRegistrar<Bare, ModuleHash>::instance);
+        declareContainer<typename SequenceTraits<Bare>::Element, ModuleHash>();
+    } else if constexpr (MapTraits<Bare>::kIsMap) {
+        static_cast<void>(&StaticContainerRegistrar<Bare, ModuleHash>::instance);
+        declareContainer<typename MapTraits<Bare>::Key, ModuleHash>();
+        declareContainer<typename MapTraits<Bare>::Value, ModuleHash>();
+    }
+}
+
+/// Module of the translation unit (CYSIGYR_CURRENT_MODULE_NAME), for the container declarations made by the builder.
+/// Internal linkage, and passed on as a defaulted template argument of the builder member templates: translation
+/// units of different modules get different specializations, which the linker never merges.
+static constexpr u64 kCurrentModuleHash = CYSIGYR_DETAIL_CURRENT_MODULE_ID().value();
+
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
 
-template <typename TupleT, usize... I>
+template <typename TupleT, u64 ModuleHash, usize... I>
 void populateParams(cysokl::SmallVector<ParamMeta, 8>& out, std::initializer_list<std::string_view> names,
                     std::index_sequence<I...>) {
     const std::string_view* namePtr = names.begin();
     const usize nameCount = names.size();
-    [[maybe_unused]] auto pushOne = [&](usize idx, TypeId tid) {
+    [[maybe_unused]] auto pushOne = [&](usize idx, TypeId tid, const CallableSignature* callable) {
         ParamMeta p{};
         if (idx < nameCount && !namePtr[idx].empty()) {
             p.name = std::string(namePtr[idx]);
@@ -212,9 +485,13 @@ void populateParams(cysokl::SmallVector<ParamMeta, 8>& out, std::initializer_lis
             p.name = "arg" + std::to_string(idx);
         }
         p.typeId = tid;
+        p.callable = callable;
         out.push_back(std::move(p));
     };
-    (pushOne(I, TypeId::of<std::remove_cvref_t<std::tuple_element_t<I, TupleT>>>()), ...);
+    (pushOne(I, TypeId::of<std::remove_cvref_t<std::tuple_element_t<I, TupleT>>>(),
+             callableSignatureOf<std::tuple_element_t<I, TupleT>>()),
+     ...);
+    (declareContainer<std::tuple_element_t<I, TupleT>, ModuleHash>(), ...);
 }
 
 template <auto MethodPtr, typename Traits, usize... I>
@@ -224,26 +501,19 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
     using TupleT = typename Traits::ArgsTuple;
     using RetT = typename Traits::Return;
 
-    auto extracted = std::tuple<cysokl::Result<std::remove_cvref_t<std::tuple_element_t<I, TupleT>>>...>{
-        args[I].template extract<std::remove_cvref_t<std::tuple_element_t<I, TupleT>>>()...};
-
-    cysokl::Status firstErr = cysokl::Status::success();
-    [[maybe_unused]] auto checkArg = [&](const auto& res) {
-        if (firstErr.ok() && res.failed()) {
-            firstErr = res.status();
-        }
-    };
-    (checkArg(std::get<I>(extracted)), ...);
-    if (firstErr.failed()) {
-        return firstErr;
+    // `const T&` parameters of boxed types bind to the argument's payload or pointer target (no copy).
+    BoundArgs<std::tuple_element_t<I, TupleT>...> bound;
+    const cysokl::Status bindStatus = bound.bind(args);
+    if (bindStatus.failed()) {
+        return bindStatus;
     }
 
     if constexpr (Traits::kIsStatic) {
         if constexpr (std::is_void_v<RetT>) {
-            MethodPtr(std::get<I>(extracted).value()...);
+            MethodPtr(std::get<I>(bound.args()).get()...);
             return Variant::makeVoid();
         } else {
-            return Variant::fromValue(MethodPtr(std::get<I>(extracted).value()...));
+            return Variant::fromValue(MethodPtr(std::get<I>(bound.args()).get()...));
         }
     } else {
         using ClassT = typename Traits::Class;
@@ -253,18 +523,18 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
         if constexpr (Traits::kIsConst) {
             const auto* obj = static_cast<const ClassT*>(instance.rawPtr());
             if constexpr (std::is_void_v<RetT>) {
-                (obj->*MethodPtr)(std::get<I>(extracted).value()...);
+                (obj->*MethodPtr)(std::get<I>(bound.args()).get()...);
                 return Variant::makeVoid();
             } else {
-                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(extracted).value()...));
+                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
             }
         } else {
             auto* obj = static_cast<ClassT*>(instance.rawPtr());
             if constexpr (std::is_void_v<RetT>) {
-                (obj->*MethodPtr)(std::get<I>(extracted).value()...);
+                (obj->*MethodPtr)(std::get<I>(bound.args()).get()...);
                 return Variant::makeVoid();
             } else {
-                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(extracted).value()...));
+                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
             }
         }
     }
@@ -324,6 +594,15 @@ public:
         return *this;
     }
 
+    /// Script-facing attribute (script.name, script.hidden, deprecated, ...; see script_attr). Key and value must
+    /// be string literals. No-op when CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
+    FieldBuilder& scriptAttribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        field_.scriptAttributes.set(key, value);
+#endif
+        return *this;
+    }
+
 private:
     FieldMeta& field_;
 };
@@ -365,6 +644,15 @@ public:
         return *this;
     }
 
+    /// Script-facing attribute (script.name, script.hidden, deprecated, ...; see script_attr). Key and value must
+    /// be string literals. No-op when CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
+    MethodBuilder& scriptAttribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        method_.scriptAttributes.set(key, value);
+#endif
+        return *this;
+    }
+
 private:
     MethodMeta& method_;
 };
@@ -390,6 +678,15 @@ public:
     SignalBuilder& attribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
 #if CYSIGYR_WITH_EDITOR_META
         signal_.attributes.set(key, value);
+#endif
+        return *this;
+    }
+
+    /// Script-facing attribute (script.name, script.hidden, deprecated, ...; see script_attr). Key and value must
+    /// be string literals. No-op when CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
+    SignalBuilder& scriptAttribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        signal_.scriptAttributes.set(key, value);
 #endif
         return *this;
     }
@@ -431,6 +728,7 @@ public:
             meta_.flags |= TypeFlags::Pod;
         }
         meta_.factory = detail::makeFactoryOps<T>();
+        meta_.boxing = &detail::kBoxingOps<T>;
     }
 
     ~TypeBuilder() {
@@ -464,6 +762,15 @@ public:
         return *this;
     }
 
+    /// Script-facing attribute (script.name, script.hidden, deprecated, ...; see script_attr). Key and value must
+    /// be string literals. No-op when CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
+    TypeBuilder& scriptAttribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        meta_.scriptAttributes.set(key, value);
+#endif
+        return *this;
+    }
+
     template <typename BaseType>
     TypeBuilder& base() {
         static_assert(std::is_base_of_v<BaseType, T>, "TypeBuilder::base<BaseType>: BaseType must be a base of T");
@@ -475,7 +782,7 @@ public:
     }
 
     /// Reflects a data member pointer `&T::member`.
-    template <auto MemberPtr>
+    template <auto MemberPtr, u64 ModuleHash = detail::kCurrentModuleHash>
     FieldBuilder field(std::string_view name, u32 explicitFieldId = 0) {
         using Traits = detail::MemberFieldTraits<decltype(MemberPtr)>;
         using OwnerT = typename Traits::Class;
@@ -492,7 +799,10 @@ public:
         fm.isConstMember = std::is_const_v<ValueT>;
         if constexpr (detail::SequenceTraits<std::remove_cv_t<ValueT>>::kIsSequence) {
             fm.sequence = &detail::kSequenceOps<std::remove_cv_t<ValueT>>;
+        } else if constexpr (detail::MapTraits<std::remove_cv_t<ValueT>>::kIsMap) {
+            fm.map = &detail::kMapOps<std::remove_cv_t<ValueT>>;
         }
+        detail::declareContainer<ValueT, ModuleHash>();
 
         if (prototype_ != nullptr) {
             // `.*` accepts a pointer to a member of a base class of T (inherited fields are supported).
@@ -534,7 +844,7 @@ public:
     /// Reflects a method (member, const member, or static). Compiles to a constexpr no-op when
     /// CYSIGYR_WITH_SCRIPT_BINDINGS == 0 (zero thunks instantiated!).
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
-    template <auto MethodPtr>
+    template <auto MethodPtr, u64 ModuleHash = detail::kCurrentModuleHash>
     MethodBuilder method(std::string_view name, std::initializer_list<std::string_view> paramNames = {}) {
         using Traits = detail::MethodTraits<decltype(MethodPtr)>;
         static_assert(Traits::kArity <= MethodMeta::kMaxParams, "CySigyr: method exceeds kMaxParams (16)");
@@ -550,8 +860,10 @@ public:
         if constexpr (Traits::kIsConst) {
             mm.flags |= MethodFlags::Const;
         }
-        detail::populateParams<typename Traits::ArgsTuple>(mm.params, paramNames,
+        detail::populateParams<typename Traits::ArgsTuple, ModuleHash>(mm.params, paramNames,
                                                            std::make_index_sequence<Traits::kArity>{});
+        mm.returnCallable = detail::callableSignatureOf<typename Traits::Return>();
+        detail::declareContainer<typename Traits::Return, ModuleHash>();
         mm.thunk = detail::makeMethodThunk<MethodPtr>();
 
         meta_.methods.push_back(std::move(mm));
@@ -568,7 +880,7 @@ public:
     /// Reflects a typed `Signal<Args...>` member. Compiles to a constexpr no-op when
     /// CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
-    template <auto SignalMemberPtr>
+    template <auto SignalMemberPtr, u64 ModuleHash = detail::kCurrentModuleHash>
     SignalBuilder signal(std::string_view name, std::initializer_list<std::string_view> paramNames = {}) {
         using Traits = detail::SignalMemberTraits<decltype(SignalMemberPtr)>;
         static_assert(Traits::kIsSignal, "TypeBuilder::signal<Ptr>: pointer must point to a cysigyr::Signal<Args...> member");
@@ -577,7 +889,7 @@ public:
         sm.name = std::string(name);
         sm.id = SignalId::fromName(name);
         sm.ownerTypeId = meta_.id;
-        detail::populateParams<typename Traits::ArgsTuple>(sm.params, paramNames,
+        detail::populateParams<typename Traits::ArgsTuple, ModuleHash>(sm.params, paramNames,
                                                            std::make_index_sequence<Traits::kArity>{});
 
         sm.connectFn = [](AnyMutView instance, SignalRawCallback cb, void* userData, ModuleId ownerModule,
@@ -686,6 +998,15 @@ public:
     EnumBuilder& attribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
 #if CYSIGYR_WITH_EDITOR_META
         meta_.attributes.set(key, value);
+#endif
+        return *this;
+    }
+
+    /// Script-facing attribute (script.name, script.hidden, deprecated, ...; see script_attr). Key and value must
+    /// be string literals. No-op when CYSIGYR_WITH_SCRIPT_BINDINGS == 0.
+    EnumBuilder& scriptAttribute([[maybe_unused]] std::string_view key, [[maybe_unused]] std::string_view value = {}) {
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        meta_.scriptAttributes.set(key, value);
 #endif
         return *this;
     }

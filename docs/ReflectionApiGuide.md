@@ -105,3 +105,49 @@ work. A `const` member gives no mutable view (`PermissionDenied`).
 `cysokl::String` fields are text in `Variant`, like `std::string`. `cysokl::Vector<T>` fields are named
 `cysokl.Vector<T>` (e.g. `cysokl.Vector<f32>`) and expose `FieldMeta::sequence`: `count`, `at(view, i)` (typed
 element view) and `resize`.
+
+## Maps and container types (0.2)
+
+`cysokl::HashMap<K, V>` fields are named `cysokl.HashMap<K,V>` and expose `FieldMeta::map` (`MapOps`):
+
+```cpp
+const cysigyr::MapOps& ops = *meta->findField("counts")->map;
+auto counts = registry.fieldView(cysigyr::AnyMutView::from(inventory), "counts");
+ops.insertOrAssign(counts.value().rawPtr(), cysigyr::Variant("sword"), cysigyr::Variant(3)).ignore();
+cysigyr::AnyView sword = ops.at(counts.value().asConst(), cysigyr::Variant("sword")); // no allocation
+ops.forEach(counts.value().rawPtr(), [](const void* key, const void* value) { return true; });
+```
+
+Every `cysokl::Vector` / `cysokl::HashMap` used by a reflected field, parameter or return type is also registered as a
+synthetic `TypeMeta` (`TypeFlags::Sequence` / `TypeFlags::Map`, `sequence` / `map` ops) in the module of the
+translation unit that uses it. When several modules use the same container type, the lowest module id owns it and
+another takes over when it unloads. `TypeMeta::boxCopy` / `boxMove` copy or move any reflected instance into a
+`Variant`.
+
+## Callables and `const&` parameters (0.2)
+
+```cpp
+struct EventSource {
+    cysigyr::ScriptFunction<int(int)> callback;
+    void setCallback(cysigyr::ScriptFunction<int(int)> cb) { callback = std::move(cb); }
+    cysigyr::ScriptFunction<int(int)> makeDoubler() { return [](int v) { return v * 2; }; }
+    double weigh(const Heavy& heavy);   // bound to the argument's box or pointer view: no copy
+};
+```
+
+`ParamMeta::callable` and `MethodMeta::returnCallable` describe `ScriptFunction` signatures. Calling a
+`ScriptFunction` returns `cysokl::Result<R>`: `InvalidState` once the script that created it has gone.
+
+## Script attributes (0.2)
+
+```cpp
+CYSIGYR_REFLECT(Pos, "game.Pos") {
+    type.scriptAttribute(cysigyr::script_attr::kName, "Vector2");
+    type.field<&Pos::x>("x", 1).scriptAttribute(cysigyr::script_attr::kName, "X");
+    type.field<&Pos::y>("y", 2).scriptAttribute(cysigyr::script_attr::kDeprecated, "use X");
+}
+CYSIGYR_REFLECT(MathLib, "game.math") { type.flags(cysigyr::TypeFlags::Namespace); /* static methods only */ }
+```
+
+Keys and values must be string literals (static storage). Script attributes exist only with
+`CYSIGYR_WITH_SCRIPT_BINDINGS`; otherwise `scriptAttribute` discards its arguments.

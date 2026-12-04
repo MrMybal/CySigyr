@@ -69,7 +69,8 @@ struct ShippingComponent {
 
 CYSIGYR_REFLECT(ShippingComponent, "shipping.Component") {
     type.flags(TypeFlags::Component)
-        .editor(CYSIGYR_EDITOR_META("STRIPPED_CAT", "STRIPPED_TYPE_TOOLTIP"));
+        .editor(CYSIGYR_EDITOR_META("STRIPPED_CAT", "STRIPPED_TYPE_TOOLTIP"))
+        .scriptAttribute(script_attr::kName, "STRIPPED_SCRIPT_NAME_SENTINEL");
 
     type.field<&ShippingComponent::speed>("speed", 1)
         .editor(CYSIGYR_EDITOR_META("Movement", "STRIPPED_FIELD_TOOLTIP_SENTINEL", 0.0, 50.0))
@@ -77,7 +78,8 @@ CYSIGYR_REFLECT(ShippingComponent, "shipping.Component") {
         .serialization(CYSIGYR_SERIALIZATION_META(2, 0, true));
 
     type.field<&ShippingComponent::ammo>("ammo", 2)
-        .flags(FieldFlags::Replicated);
+        .flags(FieldFlags::Replicated)
+        .scriptAttribute(script_attr::kDeprecated, "STRIPPED_SCRIPT_DEPRECATION_SENTINEL");
 
     // Proof: method & signal compile to constexpr no-ops with ZERO thunk instantiation!
     type.method<&ShippingComponent::applySecret>("applySecret", {"payload"})
@@ -111,6 +113,9 @@ CYSIGYR_TEST(StrippedSchemaJsonReflectsDisabledFeatures) {
     const std::string s2 = std::string("STRIPPED_TYPE_") + "TOOLTIP";
     const std::string s3 = std::string("apply") + "Secret";
     const std::string s4 = std::string("onSpeed") + "Changed";
+    const std::string s5 = std::string("STRIPPED_SCRIPT_") + "NAME_SENTINEL";
+    CYSIGYR_CHECK(json.find(s5) == std::string::npos);
+    CYSIGYR_CHECK(json.find("\"scriptAttributes\"") == std::string::npos);
     CYSIGYR_CHECK(json.find(s1) == std::string::npos);
     CYSIGYR_CHECK(json.find(s2) == std::string::npos);
     CYSIGYR_CHECK(json.find(s3) == std::string::npos);

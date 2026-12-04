@@ -5,7 +5,7 @@ description: Diagnostiquer les problèmes de paquets, d’enregistrement, d’AB
 section: Guide
 parent: overview
 order: 80
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Paquet introuvable {#packages}
@@ -20,7 +20,7 @@ Si `TypeId::of<T>()` ne compile pas, déclarez son nom canonique dans l’en-tê
 
 ## Incompatibilité ABI ou symboles runtime absents {#link-errors}
 
-Une erreur de garde ABI signifie que les options de métadonnées du consommateur diffèrent de celles de Core. Recompilez les deux avec le même [profil](doc:profiles#abi). Des symboles Core/ScriptContract/CAbi absents peuvent aussi indiquer une mauvaise cible liée ou des bibliothèques partagées manquantes au déploiement.
+Une erreur de garde ABI signifie que les options de métadonnées du consommateur diffèrent de celles de Core. Recompilez les deux avec le même [profil](doc:profiles#abi). Une incompatibilité sur `CYSIGYR_ABI_EPOCH` signifie que le consommateur a été compilé avec les en-têtes d’une autre version de CySigyr (0.2 correspond à l’époque 2) : recompilez les plugins binaires avec les en-têtes de la bibliothèque liée. Des symboles Core/ScriptContract/CAbi absents peuvent aussi indiquer une mauvaise cible liée ou des bibliothèques partagées manquantes au déploiement.
 
 ## Arguments invalides ou références périmées {#lifetimes}
 
@@ -34,6 +34,7 @@ Sérialisez les accès concurrents à un même signal depuis plusieurs threads. 
 - Les moteurs de langages, bindings spécifiques, wrappers générés et éditeurs visuels sont des intégrations externes.
 - Les plugins de runtimes doivent appliquer les limites d’exécution ; le contrat de l’hôte seul n’est pas une isolation.
 - L’héritage réfléchi prend en charge les bases non virtuelles. L’héritage virtuel n’est pas pris en charge.
+- Les fonctions libres ne sont pas réfléchies en tant que telles : exposez-les comme méthodes statiques d’un type marqué `TypeFlags::Namespace`.
 - La synchronisation du registre ne synchronise pas les objets de l’application et ne rend pas les pointeurs bruts de métadonnées permanents.
 - Les recherches CMake optionnelles de CySkalyr/CyKive ne prouvent pas des intégrations complètes dans les consommateurs.
 - Les scripts Windows couvrent MSVC/clang-cl. Les préréglages Linux, macOS et Android sont des configurations de départ à valider sur leurs propres plateformes.

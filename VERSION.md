@@ -1,8 +1,69 @@
 # CySigyr Version History
 
-Current library version: **0.1.0**, **in development**. The source tree also includes the changes listed under Unreleased. [Français](VERSION.fr.md).
+Current library version: **0.2.0**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
 
 ## Unreleased
+
+CyBryd script contract additions (2026-12-04), ABI epoch 2. Nothing below changes behaviour for code that does not use
+it, but binary compatibility with 0.1 is broken: **rebuild every plugin and module against the 0.2 headers.**
+
+Breaking or source-affecting changes:
+
+- **Breaking (binary) — ABI epoch 2.** New virtuals appended to `IScriptRuntime` and `IScriptDebugHook`, new members in
+  `TypeMeta`, `FieldMeta`, `EnumMeta`, `MethodMeta`, `SignalMeta`, `ParamMeta`, `ScriptLoadRequest`,
+  `ScriptBreakpoint`, `ScriptStackFrame`, `ScriptDiagnostic`. `CYSIGYR_ABI_EPOCH` joins the link-time guard: an object
+  compiled against 0.1 headers fails to link with a 0.2 Core (`LNK2038 'CYSIGYR_ABI_EPOCH'` with MSVC / clang-cl, the
+  guard symbol is now `cysigyr_abi_cfg_A2_E<e>_S<s>_Z<z>`).
+- **Source — `VariantKind::Callable`** is appended to `VariantKind` (existing values unchanged). An exhaustive `switch`
+  over `VariantKind` without `default` warns (`-Wswitch`, an error under `-Werror`).
+- **Source — aggregate initialization.** Positional or partially designated initialization of `ScriptLoadRequest`,
+  `ScriptBreakpoint`, `ScriptStackFrame` or `ScriptDiagnostic` now triggers `-Wmissing-field-initializers` /
+  `-Wmissing-designated-field-initializers` (errors under `-Werror`). Default-construct and assign the fields instead.
+- **C ABI — status code.** An `InvalidState` status is reported as the new `CYSIGYR_ERR_INVALID_STATE` (9) instead of
+  `CYSIGYR_ERR_INTERNAL`.
+- **C ABI — ownership.** A callable in a variant the library writes (`cysigyr_get_field`, `cysigyr_invoke_*`,
+  `cysigyr_callable_call`, `cysigyr_script_host_invoke_export`) is a reference owned by the caller: release it with
+  `cysigyr_callable_release` or `cysigyr_variant_release`. Variants of the 0.1 kinds own nothing.
+- **Registry and schema contents.** Every `cysokl::Vector<T>` / `cysokl::HashMap<K, V>` used by a reflected field,
+  parameter or return type now also appears as a synthetic type (`cysokl.Vector<T>`, `cysokl.HashMap<K,V>`) in the
+  registry, in `typeCount()` and in exported schemas (the schema hash of such a registry changes once).
+
+Additions:
+
+- Added: **execution contexts** — `ScriptContextId`, `ScriptLoadRequest::context`, `ScriptHost::setContextLimits` /
+  `clearContextLimits` / `contextLimits` / `hasContextLimits`, `IScriptRuntime::setContextLimits` /
+  `clearContextLimits`, capability `ExecutionContexts`. A context other than the default one on a runtime without
+  the capability is refused with `NotSupported`.
+- Added: **callables** — `ScriptCallable` (reference-counted handle, invalidation, `InvalidState` after the target dies),
+  `VariantKind::Callable` (`sizeof(Variant)` stays 32, copies allocate nothing), `ScriptFunction<R(Args...)>`
+  (typed calls returning `cysokl::Result<R>`, `std::function` fallback when `CYSIGYR_ENABLED=0`), `makeScriptCallable`,
+  `ParamMeta::callable`, `MethodMeta::returnCallable`, schema keys `"callable"` / `"returnCallable"`.
+- Added: **diagnostics** — `ScriptDiagnostic::endLine`, `endColumn`, `code`.
+- Added: **asynchronous debugging (DAP model)** — capability bits `AsyncDebugging`, `Pause`, `ConditionalBreakpoints`,
+  `HitCounts`, `LogPoints`, `ExceptionBreakpoints`, `Evaluate`, `Variables`, `Columns`; `IScriptRuntime::debugResume`,
+  `debugPause`, `debugThreads`, `stackTrace`, `scopes`, `variables`, `evaluate`, `setSourceBreakpoints`,
+  `setExceptionBreakMode` (default `NotSupported`); `IScriptDebugHook::supportsAsyncStops`, `onStopped`,
+  `onContinued`; `ScriptStopEvent`, `ScriptDebugThread`, `ScriptDebugScope`, `ScriptDebugVariable`,
+  `ScriptBreakpointStatus`, `ScriptExceptionBreakMode`; `ScriptBreakpoint::id`, `column`, `condition`,
+  `hitCondition`, `logMessage`; `ScriptStackFrame::frameId`, `threadId`, `column`; `ScriptHost::setSourceBreakpoints`,
+  `setExceptionBreakMode`; helper `ScriptDebugGate` (park, resume, run on the stopped thread, pause requests, close).
+- Added: **script attributes** — `scriptAttribute(key, value)` on every builder, `scriptAttributes`
+  (`ScriptAttributeSet`, pointer-sized until used) on type, field, method, signal and enum metadata under
+  `CYSIGYR_WITH_SCRIPT_BINDINGS`, keys in `cysigyr::script_attr`, schema key `"scriptAttributes"`;
+  `TypeFlags::Namespace`.
+- Added: **containers and binding** — `cysokl::HashMap<K, V>` fields (`FieldMeta::map`, `MapOps` with allocation-free
+  lookup and visitation), synthetic container `TypeMeta`s (`TypeFlags::Sequence` / `Map`, `TypeMeta::sequence` /
+  `map`), `TypeMeta::boxing` / `boxCopy` / `boxMove`, `Variant::tryView<T>()`; `const T&` parameters of boxed types
+  bind in place (no copy) and `extract<T>()` copies out of an exact-type pointer view. `SequenceOps` moved to
+  `<cysigyr/reflect/ContainerOps.h>` (still included by `FieldMeta.h`).
+- Added: **C ABI** — `CYSIGYR_VARIANT_CALLABLE`, `cysigyr_callable_vtable_t`, `cysigyr_callable_create` / `retain` /
+  `release` / `invalidate` / `is_valid` / `call`, `cysigyr_variant_release`; new header
+  `<cysigyr/c_api/cysigyr_script_c.h>` (script host: lifetime, limits of each context, load, hot reload, unload,
+  `invoke_export`, `tick`; C++ hosts hand theirs over with `cysigyr_script_host_from_cpp`).
+- Tests: `cysigyr_script_extensions_regression`, `cysigyr_callable_container_regression`; callables and script host in
+  `CAbiPureCTest.c` / `SchemaAndCAbiRegression.cpp`; stripping sentinels for `scriptAttribute`; callable measurements
+  (Variant copy 2.9 ns, call 2.6 ns, `ScriptFunction` call 5.6 ns, 0 allocations).
+- Not added: reflected free functions (expose them as static methods of a `TypeFlags::Namespace` type).
 
 Fixes and optimizations to reflection, schema export and scripting lifecycle; Cyngine handoff (fiche 4):
 validated against the latest commits of CySokl, CySkalyr and CyKive, Clang 23.1.7, four build tiers.

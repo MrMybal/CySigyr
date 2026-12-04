@@ -11,38 +11,12 @@
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Variant.h"
 #include "cysigyr/core/Version.h"
+#include "cysigyr/reflect/ContainerOps.h"
 #include "cysokl/types/Status.h"
 
 #include <string>
 
 namespace cysigyr {
-
-/// Element access for a sequence field (cysokl::Vector<T>), so that a host can read and write it element by
-/// element (as text, for instance): each element is a typed, zero-copy view. One constant instance per
-/// sequence type (static storage, never freed).
-struct SequenceOps {
-    TypeId elementTypeId{};
-    usize (*size)(const void* sequence) noexcept = nullptr;
-    /// nullptr when `index` is out of range.
-    void* (*element)(void* sequence, usize index) noexcept = nullptr;
-    const void* (*constElement)(const void* sequence, usize index) noexcept = nullptr;
-    /// Grows with default-constructed elements or shrinks. nullptr when the element is not default-constructible.
-    cysokl::Status (*resize)(void* sequence, usize count) noexcept = nullptr;
-
-    /// Typed view of element `index` of `sequence` (a view of the sequence itself, e.g. FieldMeta::view or
-    /// TypeRegistry::fieldView). Invalid when out of range.
-    [[nodiscard]] AnyView at(AnyView sequence, usize index) const noexcept {
-        const void* p = sequence.isValid() ? constElement(sequence.rawPtr(), index) : nullptr;
-        return p != nullptr ? AnyView::fromRaw(p, elementTypeId) : AnyView{};
-    }
-    [[nodiscard]] AnyMutView at(AnyMutView sequence, usize index) const noexcept {
-        void* p = sequence.isValid() ? element(sequence.rawPtr(), index) : nullptr;
-        return p != nullptr ? AnyMutView::fromRaw(p, elementTypeId) : AnyMutView{};
-    }
-    [[nodiscard]] usize count(AnyView sequence) const noexcept {
-        return sequence.isValid() ? size(sequence.rawPtr()) : 0;
-    }
-};
 
 struct FieldMeta {
     static constexpr usize kInvalidOffset = ~usize{0};
@@ -63,6 +37,7 @@ struct FieldMeta {
     FieldFlags flags = FieldFlags::None;
     bool isConstMember = false; ///< Declared `const`: never written, not even through a mutable view.
     const SequenceOps* sequence = nullptr; ///< Set for cysokl::Vector<T> fields: element-by-element access.
+    const MapOps* map = nullptr;           ///< Set for cysokl::HashMap<K, V> fields: keyed access.
     Variant defaultValue{};
     GetterFn getter = nullptr;
     SetterFn setter = nullptr;
@@ -74,6 +49,10 @@ struct FieldMeta {
 
 #if CYSIGYR_WITH_SERIALIZATION_META
     SerializationMeta serialization{};
+#endif
+
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+    ScriptAttributeSet scriptAttributes{}; ///< Script-facing attributes (script.name, deprecated, ...).
 #endif
 
     [[nodiscard]] constexpr bool hasDirectOffset() const noexcept { return offset != kInvalidOffset; }

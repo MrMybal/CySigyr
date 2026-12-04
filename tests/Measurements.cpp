@@ -5,6 +5,7 @@
 //   - MethodMeta::invoke (direct & with default arg)
 //   - Signal::emit to dynamic raw listener
 //   - TypeRegistry dispatch by name / id through a 3-level inheritance chain
+//   - Callables: Variant copy, ScriptCallable::call, ScriptFunction call
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 
@@ -216,6 +217,22 @@ int main() {
     });
 
     pulseSignal->disconnect(view, conn.value()).ignore();
+
+    // --- Callables (0.2): copies are an atomic increment, calls bind on the stack ------------------------
+    const ScriptFunction<i32(i32, i32)> addFn = [](i32 a, i32 b) { return a + b; };
+    const Variant callableVariant(addFn.callable());
+    const Variant callArgs[2] = {Variant(i32{20}), Variant(i32{22})};
+    allZeroAlloc &= runBench("Variant copy (Callable)", kIters, [&]() {
+        const Variant copy = callableVariant;
+        sink = sink + static_cast<f64>(copy.kind() == VariantKind::Callable ? 1 : 0);
+    });
+    allZeroAlloc &= runBench("ScriptCallable::call (C++ lambda, 2 args)", kIters, [&]() {
+        auto r = addFn.callable().call(callArgs);
+        sink = sink + static_cast<f64>(r.value().tryGet<i32>().value_or(0));
+    });
+    allZeroAlloc &= runBench("ScriptFunction<i32(i32,i32)> call", kIters, [&]() {
+        sink = sink + static_cast<f64>(addFn(20, 22).valueOr(0));
+    });
 
     // --- TypeRegistry dispatch (lookup + call) --------------------------------------------------------
     BenchLeaf leaf{};

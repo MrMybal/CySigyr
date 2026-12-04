@@ -5,7 +5,7 @@ description: Diagnose package discovery, registration, ABI and lifetime problems
 section: Guide
 parent: overview
 order: 80
-revision: 1
+revision: 2
 ---
 
 ## Package not found {#packages}
@@ -20,7 +20,7 @@ If `TypeId::of<T>()` fails to compile, declare its canonical name in the shared 
 
 ## ABI mismatch or missing runtime symbols {#link-errors}
 
-An ABI guard error means the consumer's metadata switches differ from the linked Core. Rebuild both with the same [profile](doc:profiles#abi). Missing Core/ScriptContract/CAbi symbols can also mean the wrong target was linked or shared libraries were omitted from the runtime deployment.
+An ABI guard error means the consumer's metadata switches differ from the linked Core. Rebuild both with the same [profile](doc:profiles#abi). A mismatch on `CYSIGYR_ABI_EPOCH` means the consumer was compiled against the headers of another CySigyr release (0.2 is epoch 2): rebuild binary plugins against the headers of the linked library. Missing Core/ScriptContract/CAbi symbols can also mean the wrong target was linked or shared libraries were omitted from the runtime deployment.
 
 ## Invalid arguments or stale references {#lifetimes}
 
@@ -34,6 +34,7 @@ Serialize concurrent access to the same signal instance from different threads. 
 - Language engines, language-specific bindings, generated wrappers and visual editors are external integrations.
 - Runtime plugins must enforce execution limits; the host contract alone is not a sandbox.
 - Reflected inheritance supports non-virtual bases. Virtual inheritance is unsupported.
+- Free functions are not reflected on their own: expose them as static methods of a type flagged `TypeFlags::Namespace`.
 - Registry synchronization does not synchronize reflected application objects or make raw metadata pointers permanent.
 - Optional CySkalyr/CyKive CMake lookups do not prove full downstream integrations.
 - Windows validation scripts cover MSVC/clang-cl. Linux, macOS and Android presets are starting configurations requiring validation on their own targets.

@@ -5,7 +5,7 @@ description: Declare canonical types and access their reflected members safely.
 section: Public API
 parent: architecture
 order: 30
-revision: 2
+revision: 3
 ---
 
 ## Declare members {#declarations}
@@ -68,3 +68,11 @@ The registration's name must match. Declare enums with `CYSIGYR_REFLECT_ENUM` an
 `type.base<Base>()` registers a non-virtual base. Registry field/method/signal operations traverse registered bases and adjust the object view. `isDerivedFrom` tests ancestry and `castToBase` produces an adjusted view. Multiple non-virtual inheritance is supported; virtual bases are not supported.
 
 Prefer registry dispatch for inherited members. Calling a cached `FieldMeta` or `MethodMeta` directly requires a view of its declaring type. Use shared metadata lookups when another thread can unregister types, and keep the object itself alive throughout the call. See [module lifecycle](doc:hot-reload).
+
+## Callables, containers and script attributes {#extensions}
+
+Methods can take and return `cysigyr::ScriptFunction<R(Args...)>`; `ParamMeta::callable` and `MethodMeta::returnCallable` describe the signature and the schema exports it. `const T&` parameters of boxed types bind to the argument's storage or pointer view without a copy. See [callables](doc:scripting#callables).
+
+`cysokl::Vector<T>` and `cysokl::HashMap<K, V>` fields, parameters and return types are reflected as containers: `FieldMeta::sequence` (`SequenceOps`) and `FieldMeta::map` (`MapOps`: lookup by `Variant` key, insert or assign, erase, clear, visit without allocating). Each container type used by a module is also registered as a synthetic `TypeMeta` named `cysokl.Vector<T>` or `cysokl.HashMap<K,V>`, with `TypeFlags::Sequence` or `TypeFlags::Map`. Every reflected type has `TypeMeta::boxCopy` / `boxMove` to copy or move an instance into a `Variant`.
+
+`scriptAttribute(key, value)` on type, field, method, signal and enum builders records script-facing names and deprecations (`cysigyr::script_attr::kName`, `kLibrary`, `kHidden`, `kDeprecated`, `kDeprecatedSince`, `kDeprecatedReplacement`). They exist only with script bindings and appear as `"scriptAttributes"` in the schema. `TypeFlags::Namespace` marks a type that only groups static functions.

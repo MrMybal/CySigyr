@@ -68,6 +68,10 @@ struct NullMemberBuilder {
         return *this;
     }
     template <typename... Args>
+    constexpr NullMemberBuilder& scriptAttribute(Args&&...) noexcept {
+        return *this;
+    }
+    template <typename... Args>
     constexpr NullMemberBuilder& defaultValue(Args&&...) noexcept {
         return *this;
     }
@@ -131,6 +135,11 @@ struct NullTypeBuilder {
     }
 
     template <typename... Args>
+    constexpr NullTypeBuilder& scriptAttribute(Args&&...) noexcept {
+        return *this;
+    }
+
+    template <typename... Args>
     constexpr NullTypeBuilder& factory(Args&&...) noexcept {
         return *this;
     }
@@ -156,6 +165,11 @@ struct NullEnumBuilder {
 
     template <typename... Args>
     constexpr NullEnumBuilder& attribute(Args&&...) noexcept {
+        return *this;
+    }
+
+    template <typename... Args>
+    constexpr NullEnumBuilder& scriptAttribute(Args&&...) noexcept {
         return *this;
     }
 };

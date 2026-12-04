@@ -268,6 +268,7 @@ struct SignalMeta {
     DisconnectFn disconnectFn = nullptr;
     DisconnectModuleFn disconnectModuleFn = nullptr;
     EmitFn emitFn = nullptr;
+    ScriptAttributeSet scriptAttributes{}; ///< Script-facing attributes (script.name, deprecated, ...).
 
     /// Disconnects every listener owned by `moduleId` on `instance` (Hot-Reload purge). Returns 0 on type mismatch.
     usize disconnectModule(AnyMutView instance, ModuleId moduleId) const noexcept {

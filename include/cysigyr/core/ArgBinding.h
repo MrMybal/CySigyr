@@ -1,0 +1,135 @@
+// CySigyr - ArgBinding.h
+// Binding of Variant arguments to C++ parameters, shared by method thunks (TypeBuilder) and ScriptFunction:
+//   - `const T&` of a boxed type (HeapObject) binds directly to the box payload or to the TypedPtr /
+//     ConstTypedPtr target when the TypeId matches exactly: no copy, no allocation;
+//   - `const Variant&` binds to the argument itself;
+//   - anything else is converted with Variant::extract<T>() (numeric widening / narrowing, enums, strings).
+// And the reverse, for calls from C++ into a callable: argument -> Variant without allocation where possible.
+//
+// Copyright (c) 2026 MrMybal CyberAlien - MIT License
+#pragma once
+
+#include "cysigyr/core/Types.h"
+#include "cysigyr/core/Variant.h"
+#include "cysokl/containers/Span.h"
+#include "cysokl/types/Status.h"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace cysigyr::detail {
+
+template <typename P, typename Bare = std::remove_cvref_t<P>, bool = HasCanonicalTypeName<Bare>>
+inline constexpr bool kBindsInPlace = false;
+
+template <typename P, typename Bare>
+inline constexpr bool kBindsInPlace<P, Bare, true> =
+    std::is_lvalue_reference_v<P> && std::is_const_v<std::remove_reference_t<P>> && kVariantBoxesOnHeap<Bare>;
+
+/// One bound parameter of type P (as declared: `T`, `const T&`, `T&`, `T&&`).
+template <typename P>
+class BoundArg {
+public:
+    using Bare = std::remove_cvref_t<P>;
+    static constexpr bool kIsVariantRef =
+        std::is_same_v<Bare, Variant> && std::is_lvalue_reference_v<P> && std::is_const_v<std::remove_reference_t<P>>;
+    static constexpr bool kByPointer = kIsVariantRef || kBindsInPlace<P>;
+
+    [[nodiscard]] cysokl::Status bind(const Variant& v) noexcept {
+        if constexpr (kIsVariantRef) {
+            ptr_ = &v;
+            return cysokl::Status::success();
+        } else {
+            if constexpr (kBindsInPlace<P>) {
+                if (const Bare* p = v.template tryView<Bare>()) {
+                    ptr_ = p;
+                    return cysokl::Status::success();
+                }
+            }
+            auto extracted = v.template extract<Bare>();
+            if (extracted.failed()) {
+                return extracted.status();
+            }
+            value_.emplace(std::move(extracted).value());
+            if constexpr (kByPointer) {
+                ptr_ = &*value_;
+            }
+            return cysokl::Status::success();
+        }
+    }
+
+    /// The bound value, in the form the parameter takes.
+    [[nodiscard]] decltype(auto) get() noexcept {
+        if constexpr (kByPointer) {
+            return static_cast<const Bare&>(*ptr_);
+        } else if constexpr (std::is_lvalue_reference_v<P>) {
+            return static_cast<Bare&>(*value_);
+        } else {
+            return static_cast<Bare&&>(*value_);
+        }
+    }
+
+private:
+    const Bare* ptr_ = nullptr;
+    std::optional<Bare> value_;
+};
+
+/// Binds `args[I]` to each parameter, stopping at the first failure.
+template <typename... Params>
+class BoundArgs {
+public:
+    [[nodiscard]] cysokl::Status bind(cysokl::Span<const Variant> args) noexcept {
+        return bindImpl(args, std::index_sequence_for<Params...>{});
+    }
+
+    [[nodiscard]] std::tuple<BoundArg<Params>...>& args() noexcept { return bound_; }
+
+    /// Calls `fn` with the bound arguments.
+    template <typename F>
+    decltype(auto) apply(F&& fn) {
+        return applyImpl(std::forward<F>(fn), std::index_sequence_for<Params...>{});
+    }
+
+private:
+    template <usize... I>
+    cysokl::Status bindImpl([[maybe_unused]] cysokl::Span<const Variant> args, std::index_sequence<I...>) noexcept {
+        cysokl::Status status = cysokl::Status::success();
+        ((status.ok() ? (void)(status = std::get<I>(bound_).bind(args[I])) : (void)0), ...);
+        return status;
+    }
+
+    template <typename F, usize... I>
+    decltype(auto) applyImpl(F&& fn, std::index_sequence<I...>) {
+        return std::forward<F>(fn)(std::get<I>(bound_).get()...);
+    }
+
+    std::tuple<BoundArg<Params>...> bound_;
+};
+
+/// Argument -> Variant for a call from C++ into a callable. Valid for the duration of the call only: strings
+/// become string views, boxed types become ConstTypedPtr views (TypedPtr for `T&`): no copy, no allocation.
+/// Variant::extract<T>() copies from such a view, and BoundArg binds a `const T&` to it directly.
+template <typename P, typename A>
+[[nodiscard]] Variant argToVariant(A&& arg) noexcept {
+    using Bare = std::remove_cvref_t<P>;
+    if constexpr (std::is_same_v<Bare, std::string>) {
+        return Variant(std::string_view(arg));
+    } else if constexpr (std::is_same_v<Bare, cysokl::String>) {
+        return Variant(arg.view());
+    } else if constexpr (kVariantBoxesOnHeap<Bare>) {
+        // By value or by reference: the argument outlives the call, a view of it is enough.
+        if constexpr (std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>) {
+            return Variant::fromPtr(&arg);
+        } else {
+            return Variant::fromConstPtr(static_cast<const Bare*>(&arg));
+        }
+    } else {
+        return Variant::fromValue(arg);
+    }
+}
+
+} // namespace cysigyr::detail

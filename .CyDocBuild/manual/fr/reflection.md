@@ -5,7 +5,7 @@ description: Déclarer des types canoniques et accéder correctement à leurs me
 section: API publique
 parent: architecture
 order: 30
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Déclarer les membres {#declarations}
@@ -68,3 +68,11 @@ Le nom utilisé par l’enregistrement doit correspondre. Déclarez les énumér
 `type.base<Base>()` enregistre une base non virtuelle. Les opérations du registre sur les champs, méthodes et signaux parcourent les bases enregistrées et ajustent la vue de l’objet. `isDerivedFrom` vérifie l’ascendance et `castToBase` fournit une vue ajustée. L’héritage multiple non virtuel est pris en charge ; les bases virtuelles ne le sont pas.
 
 Privilégiez les appels via le registre pour les membres hérités. Un appel direct à un `FieldMeta` ou `MethodMeta` mis en cache nécessite une vue du type qui le déclare. Utilisez les accès partagés aux métadonnées si un autre thread peut retirer des types et gardez l’objet lui-même vivant pendant l’appel. Consultez le [cycle des modules](doc:hot-reload).
+
+## Callables, conteneurs et attributs de script {#extensions}
+
+Les méthodes peuvent prendre et renvoyer `cysigyr::ScriptFunction<R(Args...)>` ; `ParamMeta::callable` et `MethodMeta::returnCallable` décrivent la signature, que le schéma exporte. Les paramètres `const T&` de types stockés dans une boîte se lient au stockage de l’argument ou à sa vue pointeur sans copie. Voir [callables](doc:scripting#callables).
+
+Les champs, paramètres et types de retour `cysokl::Vector<T>` et `cysokl::HashMap<K, V>` sont réfléchis comme conteneurs : `FieldMeta::sequence` (`SequenceOps`) et `FieldMeta::map` (`MapOps` : recherche par clé `Variant`, insertion ou affectation, suppression, vidage, parcours sans allocation). Chaque type de conteneur utilisé par un module est aussi enregistré comme `TypeMeta` synthétique nommé `cysokl.Vector<T>` ou `cysokl.HashMap<K,V>`, avec `TypeFlags::Sequence` ou `TypeFlags::Map`. Chaque type réfléchi offre `TypeMeta::boxCopy` / `boxMove` pour copier ou déplacer une instance dans un `Variant`.
+
+`scriptAttribute(clé, valeur)` sur les constructeurs de types, champs, méthodes, signaux et énumérations enregistre les noms exposés aux scripts et les dépréciations (`cysigyr::script_attr::kName`, `kLibrary`, `kHidden`, `kDeprecated`, `kDeprecatedSince`, `kDeprecatedReplacement`). Ils n’existent qu’avec les bindings de script et apparaissent comme `"scriptAttributes"` dans le schéma. `TypeFlags::Namespace` marque un type qui ne fait que regrouper des fonctions statiques.

@@ -30,16 +30,36 @@ namespace {
     return true;
 }
 
-void configureRuntime(IScriptRuntime& runtime, const ScriptLimits& limits, IScriptDebugHook* hook,
-                      const std::vector<ScriptBreakpoint>& breakpoints) {
-    runtime.setLimits(limits);
-    runtime.setDebugHook(hook);
-    for (const ScriptBreakpoint& bp : breakpoints) {
-        runtime.addBreakpoint(bp);
-    }
+[[nodiscard]] bool hasCapability(const IScriptRuntime& runtime, ScriptRuntimeCapabilities cap) noexcept {
+    return cysokl::hasAny(runtime.capabilities(), cap);
 }
 
 } // namespace
+
+cysokl::Status ScriptHost::checkContext(const IScriptRuntime& runtime, const ScriptLoadRequest& request) noexcept {
+    // A runtime that does not enforce contexts would run the script under the default context's limits: refuse
+    // rather than silently grant a sandboxed mod the gameplay budget.
+    if (request.context != kDefaultScriptContext && !hasCapability(runtime, ScriptRuntimeCapabilities::ExecutionContexts)) {
+        return cysokl::Status(cysokl::ErrorCode::NotSupported,
+                              "Script runtime does not support execution contexts other than the default one");
+    }
+    return cysokl::Status::success();
+}
+
+void ScriptHost::configureRuntime(IScriptRuntime& runtime) const {
+    runtime.setLimits(limits_);
+    for (const ContextLimits& entry : contextLimits_) {
+        runtime.setContextLimits(entry.context, entry.limits);
+    }
+    runtime.setDebugHook(debugHook_);
+    for (const ScriptBreakpoint& bp : breakpoints_) {
+        runtime.addBreakpoint(bp);
+    }
+    if (exceptionBreakMode_ != ScriptExceptionBreakMode::Never &&
+        hasCapability(runtime, ScriptRuntimeCapabilities::AsyncDebugging)) {
+        runtime.setExceptionBreakMode(exceptionBreakMode_).ignore();
+    }
+}
 
 ScriptHost::~ScriptHost() { shutdown(); }
 
@@ -140,7 +160,7 @@ cysokl::Status ScriptHost::registerRuntime(std::unique_ptr<IScriptRuntime> runti
     }
 
     RuntimePtr shared(std::move(runtime));
-    configureRuntime(*shared, limits_, debugHook_, breakpoints_);
+    configureRuntime(*shared);
     bool initialized = false;
     if (registry != nullptr) {
         const cysokl::Status st = shared->initialize(*registry);
@@ -285,6 +305,7 @@ cysokl::Result<HostScriptHandle> ScriptHost::loadScript(std::string_view runtime
         index = static_cast<u32>(slot - slots_.data());
         generation = slot->generation;
     }
+    CY_TRY(checkContext(*runtime, request));
     auto res = runtime->loadScript(request);
     if (res.failed()) {
         return res.status();
@@ -315,6 +336,7 @@ cysokl::Result<HostScriptHandle> ScriptHost::loadScriptAuto(const ScriptLoadRequ
             return cysokl::Status(cysokl::ErrorCode::NotFound, "No registered script runtime matches script file extension");
         }
     }
+    CY_TRY(checkContext(*runtime, request));
     auto res = runtime->loadScript(request);
     if (res.failed()) {
         return res.status();
@@ -327,6 +349,7 @@ cysokl::Status ScriptHost::hotReloadScript(HostScriptHandle handle, const Script
     if (runtime == nullptr) {
         return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
     }
+    CY_TRY(checkContext(*runtime, request));
     return runtime->hotReloadScript(handle.moduleHandle, request);
 }
 
@@ -361,6 +384,79 @@ void ScriptHost::setLimits(const ScriptLimits& limits) noexcept {
     }
 }
 
+void ScriptHost::setContextLimits(ScriptContextId context, const ScriptLimits& limits) {
+    if (context == kDefaultScriptContext) {
+        setLimits(limits);
+        return;
+    }
+    std::lock_guard config(configMutex_);
+    bool found = false;
+    for (ContextLimits& entry : contextLimits_) {
+        if (entry.context == context) {
+            entry.limits = limits;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        contextLimits_.push_back(ContextLimits{context, limits});
+    }
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        runtime->setContextLimits(context, limits);
+    }
+}
+
+void ScriptHost::clearContextLimits(ScriptContextId context) noexcept {
+    if (context == kDefaultScriptContext) {
+        setLimits(ScriptLimits::sandboxed());
+        return;
+    }
+    std::lock_guard config(configMutex_);
+    bool found = false;
+    for (usize i = 0; i < contextLimits_.size(); ++i) {
+        if (contextLimits_[i].context == context) {
+            contextLimits_.erase(contextLimits_.begin() + static_cast<std::ptrdiff_t>(i));
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    std::vector<RuntimePtr> runtimes;
+    try {
+        runtimes = snapshotRuntimes(false);
+    } catch (...) {
+        return; // out of memory: the runtimes keep the old limits, which are never more permissive than intended
+    }
+    for (const RuntimePtr& runtime : runtimes) {
+        runtime->clearContextLimits(context);
+    }
+}
+
+ScriptLimits ScriptHost::contextLimits(ScriptContextId context) const {
+    std::lock_guard config(configMutex_);
+    for (const ContextLimits& entry : contextLimits_) {
+        if (entry.context == context) {
+            return entry.limits;
+        }
+    }
+    return limits_;
+}
+
+bool ScriptHost::hasContextLimits(ScriptContextId context) const {
+    std::lock_guard config(configMutex_);
+    if (context == kDefaultScriptContext) {
+        return true;
+    }
+    for (const ContextLimits& entry : contextLimits_) {
+        if (entry.context == context) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ScriptHost::setDebugHook(IScriptDebugHook* hook) noexcept {
     std::lock_guard config(configMutex_);
     debugHook_ = hook;
@@ -382,6 +478,30 @@ void ScriptHost::clearBreakpoints() noexcept {
     breakpoints_.clear();
     for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
         runtime->clearBreakpoints();
+    }
+}
+
+cysokl::Result<std::vector<ScriptBreakpointStatus>> ScriptHost::setSourceBreakpoints(
+    std::string_view virtualPath, cysokl::Span<const ScriptBreakpoint> breakpoints) {
+    RuntimePtr runtime;
+    {
+        std::shared_lock lock(mutex_);
+        const RuntimeSlot* slot = findSlotByPathLocked(virtualPath);
+        if (slot == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::NotFound, "No registered script runtime matches script file extension");
+        }
+        runtime = slot->runtime;
+    }
+    return runtime->setSourceBreakpoints(virtualPath, breakpoints);
+}
+
+void ScriptHost::setExceptionBreakMode(ScriptExceptionBreakMode mode) {
+    std::lock_guard config(configMutex_);
+    exceptionBreakMode_ = mode;
+    for (const RuntimePtr& runtime : snapshotRuntimes(false)) {
+        if (hasCapability(*runtime, ScriptRuntimeCapabilities::AsyncDebugging)) {
+            runtime->setExceptionBreakMode(mode).ignore();
+        }
     }
 }
 

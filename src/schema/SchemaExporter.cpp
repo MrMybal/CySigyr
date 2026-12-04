@@ -175,6 +175,48 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
 }
 #endif
 
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+/// "scriptAttributes": {...}, written only when there is one (schemas without script attributes are unchanged).
+void writeScriptAttributes(JsonWriter& w, const ScriptAttributeSet& attrs, bool& first) {
+    if (attrs.empty()) {
+        return;
+    }
+    w.key("scriptAttributes", first);
+    w.beginObject();
+    std::vector<AttributeEntry> sorted(attrs.begin(), attrs.end());
+    std::sort(sorted.begin(), sorted.end(), [](const AttributeEntry& a, const AttributeEntry& b) {
+        return a.key < b.key;
+    });
+    bool entryFirst = true;
+    for (const AttributeEntry& entry : sorted) {
+        w.key(entry.key, entryFirst);
+        w.stringVal(entry.value);
+    }
+    w.endObject(false);
+}
+
+/// `key`: {"returnTypeId": ..., "paramTypeIds": [...]}, written only for a callable.
+void writeCallableSignature(JsonWriter& w, std::string_view key, const CallableSignature* signature, bool& first) {
+    if (signature == nullptr) {
+        return;
+    }
+    w.key(key, first);
+    w.beginObject();
+    bool cf = true;
+    w.key("returnTypeId", cf);
+    w.stringVal(hexU64(signature->returnTypeId.value()));
+    w.key("paramTypeIds", cf);
+    w.beginArray();
+    bool pf = true;
+    for (const TypeId id : signature->params()) {
+        w.arrayItem(pf);
+        w.stringVal(hexU64(id.value()));
+    }
+    w.endArray(signature->paramCount == 0);
+    w.endObject(false);
+}
+#endif
+
 [[nodiscard]] std::string buildCanonicalBodyJson(const TypeRegistry& registry, const SchemaExportOptions& options,
                                                  u32 initialDepth = 0) {
     // Shared snapshots keep every TypeMeta/EnumMeta alive even if a module is unregistered concurrently.
@@ -244,6 +286,9 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
             w.key("attributes", f);
             writeAttributes(w, e->attributes);
         }
+#endif
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        writeScriptAttributes(w, e->scriptAttributes, f);
 #endif
         w.endObject(false);
     }
@@ -332,6 +377,9 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
             w.boolVal(fld.serialization.required);
             w.endObject(false);
 #endif
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+            writeScriptAttributes(w, fld.scriptAttributes, ff);
+#endif
             w.endObject(false);
         }
         w.endArray(t->fields.empty());
@@ -365,15 +413,18 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
                 w.stringVal(hexU64(p.typeId.value()));
                 w.key("hasDefault", pmf);
                 w.boolVal(p.hasDefault);
+                writeCallableSignature(w, "callable", p.callable, pmf);
                 w.endObject(false);
             }
             w.endArray(m.params.empty());
+            writeCallableSignature(w, "returnCallable", m.returnCallable, mf);
 #if CYSIGYR_WITH_EDITOR_META
             if (!m.editor.empty()) {
                 w.key("editor", mf);
                 writeEditorMeta(w, m.editor);
             }
 #endif
+            writeScriptAttributes(w, m.scriptAttributes, mf);
             w.endObject(false);
         }
         w.endArray(t->methods.empty());
@@ -402,13 +453,35 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
                 w.stringVal(p.name);
                 w.key("typeId", pmf);
                 w.stringVal(hexU64(p.typeId.value()));
+                writeCallableSignature(w, "callable", p.callable, pmf);
                 w.endObject(false);
             }
             w.endArray(s.params.empty());
+            writeScriptAttributes(w, s.scriptAttributes, sf);
             w.endObject(false);
         }
         w.endArray(t->signals.empty());
 #endif
+
+        // Synthetic container types only (other types keep their 0.1 schema).
+        if (t->sequence != nullptr) {
+            w.key("sequence", f);
+            w.beginObject();
+            bool cf = true;
+            w.key("elementTypeId", cf);
+            w.stringVal(hexU64(t->sequence->elementTypeId.value()));
+            w.endObject(false);
+        }
+        if (t->map != nullptr) {
+            w.key("map", f);
+            w.beginObject();
+            bool cf = true;
+            w.key("keyTypeId", cf);
+            w.stringVal(hexU64(t->map->keyTypeId.value()));
+            w.key("valueTypeId", cf);
+            w.stringVal(hexU64(t->map->valueTypeId.value()));
+            w.endObject(false);
+        }
 
 #if CYSIGYR_WITH_EDITOR_META
         if (!t->editor.empty()) {
@@ -419,6 +492,9 @@ void writeAttributes(JsonWriter& w, const AttributeSet& attrs) {
             w.key("attributes", f);
             writeAttributes(w, t->attributes);
         }
+#endif
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+        writeScriptAttributes(w, t->scriptAttributes, f);
 #endif
         w.endObject(false);
     }

@@ -10,7 +10,9 @@
 #include "cysigyr/CySigyr.h"
 #include "cysigyr/Macros.h"
 #include "cysigyr/c_api/cysigyr_c.h"
+#include "cysigyr/c_api/cysigyr_script_c.h"
 
+#include <memory>
 #include <string>
 
 extern "C" int cysigyr_run_pure_c11_cabi_tests(void);
@@ -36,6 +38,12 @@ struct CabiHealth {
     }
 
     static i64 addNumbers(i64 a, i64 b) noexcept { return a + b; }
+
+    // 0.2 callables through the C ABI.
+    static i64 applyTwice(ScriptFunction<i64(i64)> fn, i64 value) {
+        return fn(fn(value).valueOr(-1000)).valueOr(-1000);
+    }
+    static ScriptFunction<i64(i64)> makeAdder() { return [](i64 v) { return v + 10; }; }
 };
 
 struct SchemaTypeA {
@@ -71,6 +79,8 @@ CYSIGYR_REFLECT(CabiHealth, "cabi.Health") {
     type.field<&CabiHealth::tag>("tag", 2).flags(FieldFlags::EditAnywhere);
     type.method<&CabiHealth::takeDamage>("takeDamage", {"amount"}).flags(MethodFlags::ScriptCallable);
     type.method<&CabiHealth::addNumbers>("addNumbers", {"a", "b"}).flags(MethodFlags::ScriptCallable);
+    type.method<&CabiHealth::applyTwice>("applyTwice", {"fn", "value"}).flags(MethodFlags::ScriptCallable);
+    type.method<&CabiHealth::makeAdder>("makeAdder").flags(MethodFlags::ScriptCallable);
     type.signal<&CabiHealth::onDamaged>("onDamaged", {"delta", "newHp"}).flags(SignalFlags::ScriptBindable);
 }
 
@@ -195,6 +205,123 @@ CYSIGYR_TEST(CAbiThreadBuffersRelease) {
     CYSIGYR_CHECK(cysigyr_export_schema_json(reg, buffer.data(), buffer.size(), &again) == CYSIGYR_OK);
     CYSIGYR_CHECK(again == required);
     CYSIGYR_CHECK(buffer.rfind("{", 0) == 0);
+}
+
+namespace {
+
+/// Minimal runtime without execution contexts, driven through the C ABI.
+class CabiRuntime final : public IScriptRuntime {
+public:
+    std::string_view runtimeName() const noexcept override { return "cabi-mock"; }
+    std::string_view fileExtension() const noexcept override { return ".cabi"; }
+    ScriptRuntimeCapabilities capabilities() const noexcept override { return ScriptRuntimeCapabilities::HotReload; }
+    cysokl::Status initialize(TypeRegistry&) override { return cysokl::Status::success(); }
+    void shutdown() noexcept override {}
+    cysokl::Result<ScriptModuleHandle> loadScript(const ScriptLoadRequest& request) override {
+        lastPayload = std::string(cysokl::toStringView(request.payload));
+        return ScriptModuleHandle(++loads);
+    }
+    cysokl::Status hotReloadScript(ScriptModuleHandle, const ScriptLoadRequest& request) override {
+        lastPayload = std::string(cysokl::toStringView(request.payload));
+        return cysokl::Status::success();
+    }
+    cysokl::Status unloadScript(ScriptModuleHandle) override { return cysokl::Status::success(); }
+    void tick(f32 dt) override { ticked += dt; }
+    cysokl::Result<Variant> invokeExport(ScriptModuleHandle, std::string_view name,
+                                         cysokl::Span<const Variant> args) override {
+        if (name == "budget") {
+            return Variant(limits.maxInstructions);
+        }
+        if (name == "callback") {
+            // Hands a callable back to C; the argument is added to its input.
+            const i64 bias = args.size() > 0 ? args[0].extract<i64>().valueOr(0) : 0;
+            auto made = makeScriptCallable([bias](cysokl::Span<const Variant> a) -> cysokl::Result<Variant> {
+                return Variant(a[0].extract<i64>().valueOr(0) + bias);
+            });
+            if (made.failed()) {
+                return made.status();
+            }
+            return Variant(std::move(made).value());
+        }
+        return cysokl::Status(cysokl::ErrorCode::NotFound, "Unknown export");
+    }
+    void setLimits(const ScriptLimits& l) noexcept override { limits = l; }
+    void setDebugHook(IScriptDebugHook*) noexcept override {}
+    void onModuleUnregistered(ModuleId) noexcept override {}
+    ScriptRuntimeStats stats() const noexcept override { return {}; }
+
+    ScriptLimits limits{};
+    std::string lastPayload;
+    u64 loads = 0;
+    f32 ticked = 0.0f;
+};
+
+} // namespace
+
+// A C++ engine registers its runtimes, then hands the host to C (C#, Rust, ...).
+CYSIGYR_TEST(CAbiScriptHostFromCpp) {
+    ScriptHost host;
+    CYSIGYR_REQUIRE(host.initialize(*TypeRegistry::installedGlobal()).ok());
+    auto runtimePtr = std::make_unique<CabiRuntime>();
+    CabiRuntime* runtime = runtimePtr.get();
+    CYSIGYR_REQUIRE(host.registerRuntime(std::move(runtimePtr)).ok());
+
+    cysigyr_script_host_t* c = cysigyr_script_host_from_cpp(host);
+    CYSIGYR_CHECK(cysigyr_script_host_to_cpp(c) == &host);
+    CYSIGYR_CHECK(cysigyr_script_host_is_initialized(c));
+    CYSIGYR_CHECK(cysigyr_script_host_runtime_count(c) == 1);
+
+    cysigyr_script_limits_t limits = cysigyr_script_limits_sandboxed();
+    limits.max_instructions = 1234;
+    CYSIGYR_CHECK(cysigyr_script_host_set_limits(c, &limits) == CYSIGYR_OK);
+    CYSIGYR_CHECK(runtime->limits.maxInstructions == 1234);
+
+    const char path[] = "game/main.cabi";
+    const char payload[] = "v1";
+    cysigyr_script_load_request_t request{};
+    request.virtual_path = path;
+    request.virtual_path_length = sizeof(path) - 1;
+    request.payload = payload;
+    request.payload_size = sizeof(payload) - 1;
+    request.source_kind = CYSIGYR_SCRIPT_TEXT_SOURCE;
+
+    // This runtime has no execution contexts: another context is refused.
+    cysigyr_script_handle_t handle{};
+    request.context = 3;
+    CYSIGYR_CHECK(cysigyr_script_host_load(c, nullptr, &request, &handle) == CYSIGYR_ERR_NOT_SUPPORTED);
+    request.context = CYSIGYR_SCRIPT_DEFAULT_CONTEXT;
+    CYSIGYR_REQUIRE(cysigyr_script_host_load(c, nullptr, &request, &handle) == CYSIGYR_OK);
+    CYSIGYR_CHECK(runtime->lastPayload == "v1");
+    CYSIGYR_CHECK(cysigyr_script_host_load(c, "no-such-runtime", &request, &handle) == CYSIGYR_ERR_NOT_FOUND);
+
+    cysigyr_variant_t result{};
+    CYSIGYR_REQUIRE(cysigyr_script_host_invoke_export(c, handle, "budget", nullptr, 0, &result) == CYSIGYR_OK);
+    CYSIGYR_CHECK(result.kind == CYSIGYR_VARIANT_U64 && result.value.u64 == 1234);
+
+    // A callable result is owned by the caller.
+    cysigyr_variant_t bias{};
+    bias.kind = CYSIGYR_VARIANT_I64;
+    bias.value.i64 = 5;
+    cysigyr_variant_t cb{};
+    CYSIGYR_REQUIRE(cysigyr_script_host_invoke_export(c, handle, "callback", &bias, 1, &cb) == CYSIGYR_OK);
+    CYSIGYR_REQUIRE(cb.kind == CYSIGYR_VARIANT_CALLABLE && cb.value.callable != nullptr);
+    cysigyr_variant_t arg{};
+    arg.kind = CYSIGYR_VARIANT_I64;
+    arg.value.i64 = 37;
+    cysigyr_variant_t sum{};
+    CYSIGYR_CHECK(cysigyr_callable_call(cb.value.callable, &arg, 1, &sum) == CYSIGYR_OK);
+    CYSIGYR_CHECK(sum.kind == CYSIGYR_VARIANT_I64 && sum.value.i64 == 42);
+    cysigyr_variant_release(&cb);
+    CYSIGYR_CHECK(cb.kind == CYSIGYR_VARIANT_VOID);
+
+    const char payload2[] = "v2";
+    request.payload = payload2;
+    CYSIGYR_CHECK(cysigyr_script_host_hot_reload(c, handle, &request) == CYSIGYR_OK);
+    CYSIGYR_CHECK(runtime->lastPayload == "v2");
+    cysigyr_script_host_tick(c, 0.5f);
+    CYSIGYR_CHECK(runtime->ticked == 0.5f);
+    CYSIGYR_CHECK(cysigyr_script_host_unload(c, handle) == CYSIGYR_OK);
+    host.shutdown();
 }
 
 int main() {

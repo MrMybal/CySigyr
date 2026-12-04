@@ -9,6 +9,7 @@
 #include "cysokl/containers/SmallVector.h"
 #include "cysokl/types/BitFlags.h"
 
+#include <memory>
 #include <string_view>
 
 namespace cysigyr {
@@ -27,6 +28,13 @@ enum class TypeFlags : u32 {
     Enum = 1u << 5,
     BitFlags = 1u << 6,
     Hidden = 1u << 7,
+    /// A static-only holder of functions exposed to scripts as a library (`math.lerp`), never instantiated by
+    /// scripts: the cheap way to bind free functions (static methods of an empty struct).
+    Namespace = 1u << 8,
+    /// Synthetic container type (cysokl::Vector<T>): TypeMeta::sequence is set.
+    Sequence = 1u << 9,
+    /// Synthetic container type (cysokl::HashMap<K, V>): TypeMeta::map is set.
+    Map = 1u << 10,
 };
 CY_ENABLE_BITFLAGS(TypeFlags);
 
@@ -206,5 +214,69 @@ public:
 private:
     cysokl::SmallVector<AttributeEntry, 4> entries_;
 };
+
+// ---------------------------------------------------------------------------------------------------
+// Script attributes (CYSIGYR_WITH_SCRIPT_BINDINGS): metadata for script runtimes and binding generators, kept
+// apart from the editor AttributeSet so that Shipping builds with script bindings but without editor metadata
+// still have them. Pointer-sized until the first attribute is set (most members have none).
+// ---------------------------------------------------------------------------------------------------
+
+/// Well-known script attribute keys. Runtimes may define their own ("luau.inline", "cs.namespace", ...): use a
+/// runtime prefix for those.
+namespace script_attr {
+inline constexpr std::string_view kName = "script.name";       ///< Name exposed to scripts instead of the C++ one.
+inline constexpr std::string_view kLibrary = "script.library"; ///< Library / module the member is exposed in.
+inline constexpr std::string_view kHidden = "script.hidden";   ///< Not exposed to scripts at all.
+inline constexpr std::string_view kDeprecated = "deprecated";  ///< Value: deprecation message (may be empty).
+inline constexpr std::string_view kDeprecatedSince = "deprecated.since";             ///< Value: version.
+inline constexpr std::string_view kDeprecatedReplacement = "deprecated.replacement"; ///< Value: replacement name.
+} // namespace script_attr
+
+class ScriptAttributeSet {
+public:
+    ScriptAttributeSet() noexcept = default;
+    ScriptAttributeSet(const ScriptAttributeSet& other)
+        : set_(other.set_ != nullptr ? std::make_unique<AttributeSet>(*other.set_) : nullptr) {}
+    ScriptAttributeSet(ScriptAttributeSet&&) noexcept = default;
+    ScriptAttributeSet& operator=(const ScriptAttributeSet& other) {
+        if (this != &other) {
+            set_ = other.set_ != nullptr ? std::make_unique<AttributeSet>(*other.set_) : nullptr;
+        }
+        return *this;
+    }
+    ScriptAttributeSet& operator=(ScriptAttributeSet&&) noexcept = default;
+    ~ScriptAttributeSet() = default;
+
+    /// Keys and values must have static storage duration (string literals), like AttributeSet.
+    void set(std::string_view key, std::string_view value = {}) {
+        if (set_ == nullptr) {
+            set_ = std::make_unique<AttributeSet>();
+        }
+        set_->set(key, value);
+    }
+
+    [[nodiscard]] bool has(std::string_view key) const noexcept { return find(key) != nullptr; }
+    [[nodiscard]] const AttributeEntry* find(std::string_view key) const noexcept {
+        return set_ != nullptr ? set_->find(key) : nullptr;
+    }
+    [[nodiscard]] std::string_view get(std::string_view key, std::string_view fallback = {}) const noexcept {
+        return set_ != nullptr ? set_->get(key, fallback) : fallback;
+    }
+    [[nodiscard]] usize size() const noexcept { return set_ != nullptr ? set_->size() : 0; }
+    [[nodiscard]] bool empty() const noexcept { return set_ == nullptr || set_->empty(); }
+    [[nodiscard]] const AttributeEntry* begin() const noexcept { return set_ != nullptr ? set_->begin() : nullptr; }
+    [[nodiscard]] const AttributeEntry* end() const noexcept { return set_ != nullptr ? set_->end() : nullptr; }
+    void clear() noexcept { set_.reset(); }
+
+    /// The script name of a member: script.name when set, else `cppName`.
+    [[nodiscard]] std::string_view scriptName(std::string_view cppName) const noexcept { return get(script_attr::kName, cppName); }
+    [[nodiscard]] bool isHidden() const noexcept { return has(script_attr::kHidden); }
+    [[nodiscard]] bool isDeprecated() const noexcept { return has(script_attr::kDeprecated); }
+
+private:
+    std::unique_ptr<AttributeSet> set_;
+};
+
+static_assert(sizeof(ScriptAttributeSet) == sizeof(void*), "ScriptAttributeSet is pointer-sized until used");
 
 } // namespace cysigyr

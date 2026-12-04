@@ -131,7 +131,10 @@ public:
         if (debugHook_ != nullptr) {
             for (const ScriptBreakpoint& bp : breakpoints_) {
                 if (bp.enabled && bp.virtualPath == it->second.path && bp.line == 10) {
-                    ScriptStackFrame frame{std::string(exportName), it->second.path, 10, ""};
+                    ScriptStackFrame frame;
+                    frame.functionName = std::string(exportName);
+                    frame.virtualPath = it->second.path;
+                    frame.line = 10;
                     const ScriptDebugAction act =
                         debugHook_->onBreakpoint(runtimeName(), frame, cysokl::Span<const ScriptStackFrame>(&frame, 1));
                     if (act == ScriptDebugAction::Abort) {
@@ -256,7 +259,10 @@ public:
         if (debugHook_ != nullptr) {
             for (const ScriptBreakpoint& bp : breakpoints_) {
                 if (bp.enabled && bp.virtualPath == it->second.first && bp.nodeId == "Node_Heal") {
-                    ScriptStackFrame frame{std::string(exportName), it->second.first, 0, "Node_Heal"};
+                    ScriptStackFrame frame;
+                    frame.functionName = std::string(exportName);
+                    frame.virtualPath = it->second.first;
+                    frame.nodeId = "Node_Heal";
                     (void)debugHook_->onBreakpoint(runtimeName(), frame,
                                                    cysokl::Span<const ScriptStackFrame>(&frame, 1));
                 }
@@ -316,6 +322,32 @@ private:
     ScriptRuntimeStats stats_{};
 };
 
+ScriptBreakpoint lineBreakpoint(std::string path, u32 line) {
+    ScriptBreakpoint bp;
+    bp.virtualPath = std::move(path);
+    bp.line = line;
+    return bp;
+}
+
+ScriptBreakpoint nodeBreakpoint(std::string path, std::string nodeId) {
+    ScriptBreakpoint bp;
+    bp.virtualPath = std::move(path);
+    bp.nodeId = std::move(nodeId);
+    return bp;
+}
+
+ScriptLoadRequest loadRequest(std::string_view path, cysokl::ByteSpan payload,
+                              ScriptSourceKind kind = ScriptSourceKind::TextSource, ModuleId owner = kDefaultModuleId,
+                              ScriptContextId context = kDefaultScriptContext) {
+    ScriptLoadRequest r;
+    r.virtualPath = path;
+    r.payload = payload;
+    r.kind = kind;
+    r.ownerModule = owner;
+    r.context = context;
+    return r;
+}
+
 } // namespace
 
 CYSIGYR_DECLARE_TYPE_NAME(CombatActor, "game.CombatActor");
@@ -350,8 +382,8 @@ CYSIGYR_TEST(MultiRuntimeSimultaneousExecutionAndHotReload) {
 
     RecordingDebugHook hook;
     host.setDebugHook(&hook);
-    host.addBreakpoint(ScriptBreakpoint{"scripts/combat.mscript", 10, "", true});
-    host.addBreakpoint(ScriptBreakpoint{"graphs/heal.nodal", 0, "Node_Heal", true});
+    host.addBreakpoint(lineBreakpoint("scripts/combat.mscript", 10));
+    host.addBreakpoint(nodeBreakpoint("graphs/heal.nodal", "Node_Heal"));
 
     ScriptLimits tightLimits = ScriptLimits::sandboxed();
     tightLimits.maxInstructions = 1000;
@@ -360,12 +392,12 @@ CYSIGYR_TEST(MultiRuntimeSimultaneousExecutionAndHotReload) {
     // Load scripts via extension auto-routing
     const std::string srcV1 = "x1";
     auto textHandleRes = host.loadScriptAuto(
-        ScriptLoadRequest{"scripts/combat.mscript", cysokl::toBytes(srcV1), ScriptSourceKind::TextSource, gameplayMod});
+        loadRequest("scripts/combat.mscript", cysokl::toBytes(srcV1), ScriptSourceKind::TextSource, gameplayMod));
     CYSIGYR_REQUIRE(textHandleRes.ok());
 
     const std::string graphJson = "{\"nodes\":[\"Node_Heal\"]}";
     auto nodalHandleRes = host.loadScriptAuto(
-        ScriptLoadRequest{"graphs/heal.nodal", cysokl::toBytes(graphJson), ScriptSourceKind::GraphJson, gameplayMod});
+        loadRequest("graphs/heal.nodal", cysokl::toBytes(graphJson), ScriptSourceKind::GraphJson, gameplayMod));
     CYSIGYR_REQUIRE(nodalHandleRes.ok());
 
     CombatActor actor{};
@@ -384,7 +416,7 @@ CYSIGYR_TEST(MultiRuntimeSimultaneousExecutionAndHotReload) {
     const std::string srcV2 = "x2";
     CYSIGYR_REQUIRE(host.hotReloadScript(
         textHandleRes.value(),
-        ScriptLoadRequest{"scripts/combat.mscript", cysokl::toBytes(srcV2), ScriptSourceKind::TextSource, gameplayMod})
+        loadRequest("scripts/combat.mscript", cysokl::toBytes(srcV2), ScriptSourceKind::TextSource, gameplayMod))
                         .ok());
     auto hitRes2 = host.invokeExport(textHandleRes.value(), "dealDamage", hitArgs);
     CYSIGYR_REQUIRE(hitRes2.ok());

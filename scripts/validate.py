@@ -91,11 +91,13 @@ def main() -> int:
     # Binary sentinel audit proving zero metadata strings survive compile-out/stripping
     audit_binary_excludes(
         static_dir / f"cysigyr_compile_out_off_test{exe_ext}",
-        [b"game.OffHealthComponent", b"ShouldNotExist", b"TooltipShouldNotExist", b"takeDamage"],
+        [b"game.OffHealthComponent", b"ShouldNotExist", b"TooltipShouldNotExist", b"takeDamage",
+         b"OffScriptNameSentinel", b"OffScriptFieldSentinel"],
     )
     audit_binary_excludes(
         static_dir / f"cysigyr_stripped_modes_test{exe_ext}",
-        [b"STRIPPED_FIELD_TOOLTIP_SENTINEL", b"STRIPPED_TYPE_TOOLTIP", b"STRIPPED_CAT", b"applySecret"],
+        [b"STRIPPED_FIELD_TOOLTIP_SENTINEL", b"STRIPPED_TYPE_TOOLTIP", b"STRIPPED_CAT", b"applySecret",
+         b"STRIPPED_SCRIPT_NAME_SENTINEL", b"STRIPPED_SCRIPT_DEPRECATION_SENTINEL"],
     )
 
     if install_static.exists():

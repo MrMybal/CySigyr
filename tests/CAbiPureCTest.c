@@ -5,6 +5,7 @@
  */
 
 #include "cysigyr/c_api/cysigyr_c.h"
+#include "cysigyr/c_api/cysigyr_script_c.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -26,9 +27,178 @@ static void on_c_damage_signal(void* user_data, const cysigyr_variant_t* args, s
     }
 }
 
+/* --- 0.2: callables implemented in C ------------------------------------------------------------ */
+typedef struct c_increment_t {
+    int64_t step;
+    int calls;
+} c_increment_t;
+
+static int g_c_callable_destroyed = 0;
+
+static cysigyr_status_t c_increment_call(void* target, const cysigyr_variant_t* args, size_t arg_count,
+                                         cysigyr_variant_t* out_result) {
+    c_increment_t* inc = (c_increment_t*)target;
+    if (arg_count != 1 || args[0].kind != CYSIGYR_VARIANT_I64) {
+        return CYSIGYR_ERR_INVALID_ARG;
+    }
+    inc->calls += 1;
+    out_result->kind = CYSIGYR_VARIANT_I64;
+    out_result->value.i64 = args[0].value.i64 + inc->step;
+    return CYSIGYR_OK;
+}
+
+static void c_increment_destroy(void* target) {
+    (void)target;
+    g_c_callable_destroyed += 1;
+}
+
+static const cysigyr_callable_vtable_t k_c_increment_vtable = {c_increment_call, c_increment_destroy};
+
+static int run_c_callable_tests(cysigyr_registry_t* reg, cysigyr_type_id_t health_id) {
+    static c_increment_t inc = {1, 0};
+    g_c_callable_destroyed = 0;
+    cysigyr_callable_t* callable = cysigyr_callable_create(&k_c_increment_vtable, &inc);
+    if (callable == NULL || !cysigyr_callable_is_valid(callable)) {
+        fprintf(stderr, "C11 test FAIL: callable_create failed\n");
+        return 101;
+    }
+
+    /* C callable -> C++ ScriptFunction<i64(i64)> parameter (borrowed by the call). */
+    cysigyr_variant_t args[2];
+    memset(args, 0, sizeof(args));
+    args[0].kind = CYSIGYR_VARIANT_CALLABLE;
+    args[0].value.callable = callable;
+    args[1].kind = CYSIGYR_VARIANT_I64;
+    args[1].value.i64 = 40;
+    cysigyr_variant_t ret;
+    memset(&ret, 0, sizeof(ret));
+    if (cysigyr_invoke_static(reg, health_id, "applyTwice", args, 2, &ret) != CYSIGYR_OK ||
+        ret.kind != CYSIGYR_VARIANT_I64 || ret.value.i64 != 42 || inc.calls != 2) {
+        fprintf(stderr, "C11 test FAIL: callable argument failed\n");
+        cysigyr_callable_release(callable);
+        return 102;
+    }
+
+    /* Direct call, then invalidation. */
+    cysigyr_variant_t one;
+    memset(&one, 0, sizeof(one));
+    one.kind = CYSIGYR_VARIANT_I64;
+    one.value.i64 = 1;
+    if (cysigyr_callable_call(callable, &one, 1, &ret) != CYSIGYR_OK || ret.value.i64 != 2) {
+        fprintf(stderr, "C11 test FAIL: callable_call failed\n");
+        cysigyr_callable_release(callable);
+        return 103;
+    }
+    cysigyr_callable_retain(callable);
+    cysigyr_callable_invalidate(callable);
+    if (cysigyr_callable_is_valid(callable) ||
+        cysigyr_callable_call(callable, &one, 1, &ret) != CYSIGYR_ERR_INVALID_STATE) {
+        fprintf(stderr, "C11 test FAIL: invalidated callable still callable\n");
+        cysigyr_callable_release(callable);
+        cysigyr_callable_release(callable);
+        return 104;
+    }
+    cysigyr_callable_release(callable);
+    if (g_c_callable_destroyed != 0) {
+        fprintf(stderr, "C11 test FAIL: callable destroyed too early\n");
+        cysigyr_callable_release(callable);
+        return 105;
+    }
+    cysigyr_callable_release(callable);
+    if (g_c_callable_destroyed != 1) {
+        fprintf(stderr, "C11 test FAIL: callable not destroyed by its last release\n");
+        return 106;
+    }
+
+    /* C++ ScriptFunction result -> owned C callable. */
+    cysigyr_variant_t adder;
+    memset(&adder, 0, sizeof(adder));
+    if (cysigyr_invoke_static(reg, health_id, "makeAdder", NULL, 0, &adder) != CYSIGYR_OK ||
+        adder.kind != CYSIGYR_VARIANT_CALLABLE || adder.value.callable == NULL) {
+        fprintf(stderr, "C11 test FAIL: callable result failed\n");
+        return 107;
+    }
+    one.value.i64 = 32;
+    if (cysigyr_callable_call(adder.value.callable, &one, 1, &ret) != CYSIGYR_OK || ret.kind != CYSIGYR_VARIANT_I64 ||
+        ret.value.i64 != 42) {
+        fprintf(stderr, "C11 test FAIL: calling a C++ callable from C failed\n");
+        cysigyr_variant_release(&adder);
+        return 108;
+    }
+    cysigyr_variant_release(&adder);
+    if (adder.kind != CYSIGYR_VARIANT_VOID) {
+        fprintf(stderr, "C11 test FAIL: variant_release did not reset the variant\n");
+        return 109;
+    }
+    cysigyr_variant_release(&ret); /* harmless on a non-callable */
+    return 0;
+}
+
+/* --- 0.2: script host from C ------------------------------------------------------------------- */
+static int run_c_script_host_tests(cysigyr_registry_t* reg) {
+    cysigyr_script_host_t* host = cysigyr_script_host_create();
+    if (host == NULL || cysigyr_script_host_is_initialized(host)) {
+        fprintf(stderr, "C11 test FAIL: script_host_create failed\n");
+        cysigyr_script_host_destroy(host);
+        return 201;
+    }
+    if (cysigyr_script_host_initialize(host, reg) != CYSIGYR_OK || !cysigyr_script_host_is_initialized(host) ||
+        cysigyr_script_host_runtime_count(host) != 0) {
+        fprintf(stderr, "C11 test FAIL: script_host_initialize failed\n");
+        cysigyr_script_host_destroy(host);
+        return 202;
+    }
+
+    cysigyr_script_limits_t base = cysigyr_script_limits_trusted_gameplay();
+    base.max_instructions = 1000;
+    cysigyr_script_limits_t modded = cysigyr_script_limits_sandboxed();
+    modded.max_instructions = 50;
+    cysigyr_script_limits_t got;
+    memset(&got, 0, sizeof(got));
+    if (cysigyr_script_host_set_limits(host, &base) != CYSIGYR_OK ||
+        cysigyr_script_host_set_context_limits(host, 7, &modded) != CYSIGYR_OK ||
+        cysigyr_script_host_get_context_limits(host, 7, &got) != CYSIGYR_OK || got.max_instructions != 50 ||
+        cysigyr_script_host_get_context_limits(host, 8, &got) != CYSIGYR_OK || got.max_instructions != 1000 ||
+        cysigyr_script_host_clear_context_limits(host, 7) != CYSIGYR_OK ||
+        cysigyr_script_host_get_context_limits(host, 7, &got) != CYSIGYR_OK || got.max_instructions != 1000) {
+        fprintf(stderr, "C11 test FAIL: context limits failed\n");
+        cysigyr_script_host_destroy(host);
+        return 203;
+    }
+    if (cysigyr_script_limits_unlimited().max_instructions != 0) {
+        fprintf(stderr, "C11 test FAIL: unlimited preset\n");
+        cysigyr_script_host_destroy(host);
+        return 204;
+    }
+
+    /* No runtime registered: nothing handles the extension. */
+    cysigyr_script_load_request_t request;
+    memset(&request, 0, sizeof(request));
+    request.virtual_path = "game/x.unknown";
+    request.virtual_path_length = strlen(request.virtual_path);
+    cysigyr_script_handle_t handle;
+    memset(&handle, 0, sizeof(handle));
+    if (cysigyr_script_host_load(host, NULL, &request, &handle) == CYSIGYR_OK ||
+        cysigyr_script_host_load(host, NULL, NULL, &handle) != CYSIGYR_ERR_INVALID_ARG) {
+        fprintf(stderr, "C11 test FAIL: load without runtime\n");
+        cysigyr_script_host_destroy(host);
+        return 205;
+    }
+    cysigyr_script_host_tick(host, 0.016f);
+    cysigyr_script_host_shutdown(host);
+    if (cysigyr_script_host_is_initialized(host)) {
+        fprintf(stderr, "C11 test FAIL: script_host_shutdown failed\n");
+        cysigyr_script_host_destroy(host);
+        return 206;
+    }
+    cysigyr_script_host_destroy(host);
+    cysigyr_script_host_destroy(NULL);
+    return 0;
+}
+
 int cysigyr_run_pure_c11_cabi_tests(void) {
     const char* ver = cysigyr_version_string();
-    if (ver == NULL || strcmp(ver, "0.1.0") != 0) {
+    if (ver == NULL || strcmp(ver, "0.2.0") != 0) {
         fprintf(stderr, "C11 test FAIL: version mismatch\n");
         return 1;
     }
@@ -182,5 +352,10 @@ int cysigyr_run_pure_c11_cabi_tests(void) {
     }
     free(json_buf);
     cysigyr_type_destroy_instance(health_type, inst);
-    return 0;
+
+    const int callable_rc = run_c_callable_tests(reg, health_id);
+    if (callable_rc != 0) {
+        return callable_rc;
+    }
+    return run_c_script_host_tests(reg);
 }

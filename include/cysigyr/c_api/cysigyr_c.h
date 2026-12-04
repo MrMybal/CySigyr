@@ -44,6 +44,8 @@ typedef uint64_t cysigyr_connection_id_t;
 typedef struct cysigyr_registry_t cysigyr_registry_t;
 typedef struct cysigyr_type_t cysigyr_type_t;
 typedef struct cysigyr_enum_t cysigyr_enum_t;
+/* Reference-counted function value (cysigyr::ScriptCallable): a script closure or a host function. */
+typedef struct cysigyr_callable_t cysigyr_callable_t;
 
 typedef enum cysigyr_status_t {
     CYSIGYR_OK = 0,
@@ -54,7 +56,10 @@ typedef enum cysigyr_status_t {
     CYSIGYR_ERR_OUT_OF_RANGE = 5,
     CYSIGYR_ERR_NOT_SUPPORTED = 6,
     CYSIGYR_ERR_BUFFER_TOO_SMALL = 7,
-    CYSIGYR_ERR_INTERNAL = 8
+    CYSIGYR_ERR_INTERNAL = 8,
+    /* 0.2: the object is no longer usable (invalidated callable, uninitialized script host). Reported as
+     * CYSIGYR_ERR_INTERNAL by 0.1. */
+    CYSIGYR_ERR_INVALID_STATE = 9
 } cysigyr_status_t;
 
 typedef enum cysigyr_variant_kind_t {
@@ -74,7 +79,9 @@ typedef enum cysigyr_variant_kind_t {
     CYSIGYR_VARIANT_VEC2F = 13,
     CYSIGYR_VARIANT_VEC4F = 14,
     CYSIGYR_VARIANT_QUATF = 15,
-    CYSIGYR_VARIANT_UUID = 16
+    CYSIGYR_VARIANT_UUID = 16,
+    /* 0.2: `value.callable`. See "Callables" below for the ownership rules. */
+    CYSIGYR_VARIANT_CALLABLE = 17
     /* Values with no C representation (inline PODs, heap objects) are reported as CYSIGYR_VARIANT_VOID
      * with `type_id` set to their real TypeId. */
 } cysigyr_variant_kind_t;
@@ -129,10 +136,21 @@ typedef struct cysigyr_variant_t {
         uint8_t uuid[16];      /* big-endian RFC 4122 bytes */
         void* ptr;
         const void* const_ptr;
+        cysigyr_callable_t* callable; /* CYSIGYR_VARIANT_CALLABLE */
     } value;
 } cysigyr_variant_t;
 
 typedef void (*cysigyr_signal_callback_t)(void* user_data, const cysigyr_variant_t* args, size_t arg_count);
+
+/* Behaviour of a callable implemented in C (or in a language bound through C). Must outlive every callable made
+ * with it (static storage). `call` receives borrowed arguments (valid for the call) and writes its result into
+ * `*out_result` (pre-set to VOID): a string result is copied before `call`'s caller returns, a callable result
+ * transfers one reference. `destroy` (may be NULL) runs once, when the last reference is released. */
+typedef struct cysigyr_callable_vtable_t {
+    cysigyr_status_t (*call)(void* target, const cysigyr_variant_t* args, size_t arg_count,
+                             cysigyr_variant_t* out_result);
+    void (*destroy)(void* target);
+} cysigyr_callable_vtable_t;
 
 /* --- Version & Stable XXH64 Identifiers ----------------------------------------------------- */
 CYSIGYR_C_EXPORT const char* cysigyr_version_string(void) CYSIGYR_C_NOEXCEPT;
@@ -240,6 +258,29 @@ CYSIGYR_C_EXPORT cysigyr_status_t cysigyr_emit_signal(const cysigyr_registry_t* 
                                                       const char* signal_name,
                                                       const cysigyr_variant_t* args,
                                                       size_t arg_count) CYSIGYR_C_NOEXCEPT;
+
+/* --- Callables (0.2) -------------------------------------------------------------------------- */
+/* Ownership: a callable in a variant the library WRITES (`out_value`, `out_result`) is a new reference owned by
+ * the caller: release it with cysigyr_callable_release (or cysigyr_variant_release). A callable in a variant the
+ * caller PASSES (`args`, `value`) or receives in a signal callback is borrowed: the library takes its own
+ * reference when it keeps it. A callable belongs to the module that created it: a runtime invalidates its
+ * callables when the script dies; calls then fail with CYSIGYR_ERR_INVALID_STATE. */
+
+/* New callable holding one reference, or NULL (out of memory, NULL vtable or call; `destroy` is then called). */
+CYSIGYR_C_EXPORT cysigyr_callable_t* cysigyr_callable_create(const cysigyr_callable_vtable_t* vtable,
+                                                             void* target) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT void cysigyr_callable_retain(cysigyr_callable_t* callable) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT void cysigyr_callable_release(cysigyr_callable_t* callable) CYSIGYR_C_NOEXCEPT;
+/* Every later call fails with CYSIGYR_ERR_INVALID_STATE. Does not wait for a call in flight. */
+CYSIGYR_C_EXPORT void cysigyr_callable_invalidate(cysigyr_callable_t* callable) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT bool cysigyr_callable_is_valid(const cysigyr_callable_t* callable) CYSIGYR_C_NOEXCEPT;
+/* Calls `callable`. A string result is valid until the next get_field / invoke / callable_call on this thread. */
+CYSIGYR_C_EXPORT cysigyr_status_t cysigyr_callable_call(const cysigyr_callable_t* callable,
+                                                        const cysigyr_variant_t* args,
+                                                        size_t arg_count,
+                                                        cysigyr_variant_t* out_result) CYSIGYR_C_NOEXCEPT;
+/* Releases what `*value` owns (a callable reference) and resets it to VOID. Harmless on any other kind. */
+CYSIGYR_C_EXPORT void cysigyr_variant_release(cysigyr_variant_t* value) CYSIGYR_C_NOEXCEPT;
 
 /* --- Schema JSON Export --------------------------------------------------------------------- */
 /* Writes NUL-terminated .cysigyr.json into `buffer` if `buffer_size` is large enough.

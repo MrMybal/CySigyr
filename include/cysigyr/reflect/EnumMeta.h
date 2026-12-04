@@ -38,6 +38,9 @@ struct EnumMeta {
     EditorMeta editor{};
     AttributeSet attributes{};
 #endif
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+    ScriptAttributeSet scriptAttributes{}; ///< Script-facing attributes (script.name, script.library, ...).
+#endif
 
     [[nodiscard]] CYSIGYR_API const EnumEntry* findByName(std::string_view name) const noexcept;
     [[nodiscard]] CYSIGYR_API const EnumEntry* findByValue(i64 value) const noexcept;

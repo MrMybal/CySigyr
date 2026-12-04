@@ -85,10 +85,28 @@ public:
 
     CYSIGYR_SCRIPT_API void tick(f32 deltaSeconds);
 
+    /// Limits of the default context (kDefaultScriptContext): exactly setContextLimits(kDefaultScriptContext, limits).
     CYSIGYR_SCRIPT_API void setLimits(const ScriptLimits& limits) noexcept;
+
+    /// Limits of an execution context, forwarded to every runtime now and to runtimes registered later. Exports
+    /// and callables of a module run under the limits of the module's context (ScriptLoadRequest::context).
+    CYSIGYR_SCRIPT_API void setContextLimits(ScriptContextId context, const ScriptLimits& limits);
+    /// `context` falls back to the default context's limits. For kDefaultScriptContext: back to
+    /// ScriptLimits::sandboxed().
+    CYSIGYR_SCRIPT_API void clearContextLimits(ScriptContextId context) noexcept;
+    /// Effective limits of `context` (its own, else the default context's).
+    [[nodiscard]] CYSIGYR_SCRIPT_API ScriptLimits contextLimits(ScriptContextId context) const;
+    [[nodiscard]] CYSIGYR_SCRIPT_API bool hasContextLimits(ScriptContextId context) const;
+
     CYSIGYR_SCRIPT_API void setDebugHook(IScriptDebugHook* hook) noexcept;
     CYSIGYR_SCRIPT_API void addBreakpoint(const ScriptBreakpoint& bp);
     CYSIGYR_SCRIPT_API void clearBreakpoints() noexcept;
+
+    /// Asynchronous debugging: routes to the runtime handling `virtualPath`'s extension (NotFound when none).
+    [[nodiscard]] CYSIGYR_SCRIPT_API cysokl::Result<std::vector<ScriptBreakpointStatus>> setSourceBreakpoints(
+        std::string_view virtualPath, cysokl::Span<const ScriptBreakpoint> breakpoints);
+    /// Forwarded to every runtime with AsyncDebugging, now and on later registration.
+    CYSIGYR_SCRIPT_API void setExceptionBreakMode(ScriptExceptionBreakMode mode);
 
     /// IModuleLifecycleListener: forwards Hot-Reload module teardown to all runtimes.
     CYSIGYR_SCRIPT_API void onModuleUnregistered(ModuleId moduleId) noexcept override;
@@ -112,12 +130,22 @@ private:
     static void bumpGeneration(RuntimeSlot& slot) noexcept;
 
     // Lock order: configMutex_ -> mutex_. Runtime methods are never called while holding mutex_.
-    mutable std::recursive_mutex configMutex_; ///< Serializes configuration ops; guards limits_/debugHook_/breakpoints_.
+    mutable std::recursive_mutex configMutex_; ///< Serializes configuration ops; guards limits_/contextLimits_/debugHook_/breakpoints_.
     mutable std::shared_mutex mutex_;          ///< Guards slots_ and registry_.
     TypeRegistry* registry_ = nullptr;
-    ScriptLimits limits_ = ScriptLimits::sandboxed();
+    struct ContextLimits {
+        ScriptContextId context = kDefaultScriptContext;
+        ScriptLimits limits{};
+    };
+
+    static cysokl::Status checkContext(const IScriptRuntime& runtime, const ScriptLoadRequest& request) noexcept;
+    void configureRuntime(IScriptRuntime& runtime) const;
+
+    ScriptLimits limits_ = ScriptLimits::sandboxed(); ///< Default context.
+    std::vector<ContextLimits> contextLimits_;        ///< Other contexts with limits of their own.
     IScriptDebugHook* debugHook_ = nullptr;
     std::vector<ScriptBreakpoint> breakpoints_;
+    ScriptExceptionBreakMode exceptionBreakMode_ = ScriptExceptionBreakMode::Never;
     std::vector<RuntimeSlot> slots_;
 };
 

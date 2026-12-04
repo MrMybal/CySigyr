@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>CySigyr</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0</strong></a><br><strong>EN DÉVELOPPEMENT</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.2.0</strong></a><br><strong>EN DÉVELOPPEMENT</strong></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 Réflexion C++20 et contrat de scripting indépendant des langages pour les développeurs de moteurs, d’éditeurs et de plugins de l’écosystème Cyngine. Décrivez vos types C++ une fois, puis inspectez leurs champs, invoquez leurs méthodes, connectez leurs signaux et exportez leurs schémas avec les mêmes métadonnées.
 
-> **EN DÉVELOPPEMENT · 0.1.0**
+> **EN DÉVELOPPEMENT · 0.2.0**
 >
 > Les sources comprennent des changements postérieurs à la version initiale. Consultez les [notes de version](VERSION.fr.md) et les [limites documentées](Documentation/Documentation.html#/fr/troubleshooting/limitations) avant l’intégration.
 
@@ -31,9 +31,9 @@ Une application peut lier les cibles CMake séparément ou supprimer la réflexi
 ## Fonctionnalités
 
 - **Réflexion** : noms canoniques explicites, identifiants XXH64, champs, méthodes, énumérations, signaux et héritage non virtuel.
-- **Valeurs** : `Variant` de 32 octets avec stockage interne et vues d’objets non propriétaires `AnyView` / `AnyMutView`.
+- **Valeurs** : `Variant` de 32 octets avec stockage interne, vues d’objets non propriétaires `AnyView` / `AnyMutView` et fonctions de première classe (`ScriptCallable`, `ScriptFunction<R(Args...)>`).
 - **Cycle des modules** : enregistrements rattachés à un module, notifications de retrait et accès partagé aux métadonnées pour gérer les caches.
-- **Contrat de scripting** : plusieurs runtimes externes, paramètres de limites d’exécution et interfaces de débogage.
+- **Contrat de scripting** : plusieurs runtimes externes, contextes d’exécution aux limites propres, interfaces de débogage bloquante et asynchrone (style DAP), attributs destinés aux scripts.
 - **Interopérabilité** : en-tête compatible C99/C11, schémas JSON déterministes et comparaison de schémas.
 - **Profils de compilation** : suppression complète de la réflexion ou retrait sélectif des métadonnées d’éditeur, de scripting et de sérialisation.
 
@@ -56,7 +56,7 @@ python scripts/build.py --config Release --install-prefix build/mon-prefixe
 Le script configure, compile, exécute les tests activés et installe le paquet. Il détecte Visual Studio sous Windows. CySokl, CySkalyr et CyKive viennent des préfixes officiels de leurs dépôts voisins (`../CySokl/build/install`, `install-shared` avec `--shared`, `install-linux[-shared]` sous Linux ; `python scripts/prefixes.py` les liste) ; chacun doit annoncer la version de son dépôt, aucune version n’est épinglée. `--deps` les compile plutôt depuis leur dernier commit (`scripts/deps.py`, dans `build/deps`) ; `--cysokl-prefix` ou `CYSOKL_PREFIX` désigne une autre installation. Les préfixes officiels de CySigyr (`build/install`, `install-shared`, `install-linux`, `install-linux-shared`, `install-android-arm64-v8a`) sont publiés par `python scripts/install_prefixes.py`, qui compile, teste et vérifie chaque paquet avec `tests/consumer` avant de le copier sur le préfixe. `python scripts/validate_cyngine.py [--wsl]` construit et teste dans les conditions de Cyngine (Clang 23, quatre paliers) ; voir [docs/BuildManifest.md](docs/BuildManifest.md).
 
 ```cmake
-find_package(CySigyr 0.1 CONFIG REQUIRED)
+find_package(CySigyr 0.2 CONFIG REQUIRED)
 target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 ```
 

@@ -9,6 +9,7 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 
 #include "cysigyr/Macros.h"
+#include "cysigyr/core/ScriptFunction.h"
 
 #include <cstdio>
 
@@ -48,8 +49,10 @@ CYSIGYR_REFLECT_ENUM(OffDamageType, "game.OffDamageType") {
 // Section 4.1 verbatim syntax — compiles completely away when CYSIGYR_ENABLED=0!
 CYSIGYR_REFLECT(OffHealthComponent, "game.OffHealthComponent") {
     type.flags(TypeFlags::Component | TypeFlags::Scriptable)
-        .editor(CYSIGYR_EDITOR_META("Combat", "Zero-overhead component when reflection is disabled"));
+        .editor(CYSIGYR_EDITOR_META("Combat", "Zero-overhead component when reflection is disabled"))
+        .scriptAttribute("script.name", "OffScriptNameSentinel");
     type.field<&OffHealthComponent::hp>("hp", 1)
+        .scriptAttribute("script.name", "OffScriptFieldSentinel")
         .editor(CYSIGYR_EDITOR_META("Health", "Current HP", 0.0f, 100.0f))
         .flags(FieldFlags::EditAnywhere | FieldFlags::ScriptReadWrite | FieldFlags::Replicated)
         .serialization(CYSIGYR_SERIALIZATION_META(1, 0, true));
@@ -63,6 +66,13 @@ int main() {
     comp.takeDamage(25.0f, OffDamageType::Thermal);
     if (comp.hp != 75.0f || comp.lastType != OffDamageType::Thermal) {
         std::fprintf(stderr, "CompileOutOffTest failed: unexpected component state\n");
+        return 1;
+    }
+
+    // ScriptFunction without CySigyr: a plain std::function wrapper, same call syntax and Result.
+    const ScriptFunction<i32(i32)> twice = [](i32 v) { return v * 2; };
+    if (!twice.isValid() || twice(21).valueOr(0) != 42 || ScriptFunction<void()>{}().ok()) {
+        std::fprintf(stderr, "CompileOutOffTest failed: ScriptFunction fallback\n");
         return 1;
     }
 

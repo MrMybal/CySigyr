@@ -67,6 +67,13 @@ struct ScriptDiagnostic {
     u32 column = 0;
     std::string nodeId; ///< Optional graph node identifier for visual/nodal scripting plugins.
     std::string message;
+    /// End of the source range, 1-based and inclusive (0 = no range: the diagnostic points at line/column).
+    /// Columns count UTF-8 code units of the line, like `column`.
+    u32 endLine = 0;
+    u32 endColumn = 0;
+    /// Stable, runtime-qualified diagnostic code ("luau:E0012", "wasm:validate.type"), empty when the runtime has
+    /// none. Lets an editor filter, document or suppress a diagnostic without parsing `message`.
+    std::string code;
 };
 
 struct ScriptRuntimeStats {

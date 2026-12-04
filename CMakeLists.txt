@@ -327,7 +327,7 @@ if(CYSIGYR_ENABLED)
     # -----------------------------------------------------------------------
     if(CYSIGYR_WITH_SCRIPT_BINDINGS)
         if(CYSIGYR_BUILD_SHARED)
-            add_library(cysigyr_script SHARED src/script/ScriptHost.cpp)
+            add_library(cysigyr_script SHARED src/script/ScriptHost.cpp src/script/ScriptDebugGate.cpp)
             set_target_properties(cysigyr_script PROPERTIES
                 VERSION ${PROJECT_VERSION}
                 SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
@@ -335,7 +335,7 @@ if(CYSIGYR_ENABLED)
                 VISIBILITY_INLINES_HIDDEN ON
             )
         else()
-            add_library(cysigyr_script STATIC src/script/ScriptHost.cpp)
+            add_library(cysigyr_script STATIC src/script/ScriptHost.cpp src/script/ScriptDebugGate.cpp)
         endif()
         add_library(CySigyr::ScriptContract ALIAS cysigyr_script)
         cysigyr_apply_compiler_flags(cysigyr_script)
@@ -355,7 +355,7 @@ if(CYSIGYR_ENABLED)
     # -----------------------------------------------------------------------
     if(CYSIGYR_BUILD_CABI)
         if(CYSIGYR_BUILD_SHARED)
-            add_library(cysigyr_cabi SHARED src/c_api/cysigyr_c.cpp)
+            add_library(cysigyr_cabi SHARED src/c_api/cysigyr_c.cpp src/c_api/cysigyr_script_c.cpp)
             set_target_properties(cysigyr_cabi PROPERTIES
                 VERSION ${PROJECT_VERSION}
                 SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
@@ -363,12 +363,16 @@ if(CYSIGYR_ENABLED)
                 VISIBILITY_INLINES_HIDDEN ON
             )
         else()
-            add_library(cysigyr_cabi STATIC src/c_api/cysigyr_c.cpp)
+            add_library(cysigyr_cabi STATIC src/c_api/cysigyr_c.cpp src/c_api/cysigyr_script_c.cpp)
         endif()
         add_library(CySigyr::CAbi ALIAS cysigyr_cabi)
         cysigyr_apply_compiler_flags(cysigyr_cabi)
         target_compile_definitions(cysigyr_cabi PRIVATE CYSIGYR_CABI_BUILDING=1)
         target_link_libraries(cysigyr_cabi PUBLIC CySigyr::Core)
+        if(CYSIGYR_WITH_SCRIPT_BINDINGS)
+            # cysigyr_script_c.h: the script host's C ABI (stubs returning NOT_SUPPORTED without script bindings).
+            target_link_libraries(cysigyr_cabi PUBLIC CySigyr::ScriptContract)
+        endif()
         set_target_properties(cysigyr_cabi PROPERTIES
             EXPORT_NAME CAbi
             OUTPUT_NAME cysigyr_cabi
@@ -463,12 +467,16 @@ if(CYSIGYR_BUILD_TESTS)
         cysigyr_add_test(cysigyr_static_order_ba
             tests/static_order/OrderMain.cpp tests/static_order/OrderBeta.cpp tests/static_order/OrderAlpha.cpp)
         # CYSIGYR_CURRENT_MODULE_NAME: the module of a translation unit's CYSIGYR_REFLECT declarations.
+        # 0.2: ScriptCallable / ScriptFunction, const& binding, container types, script attributes.
+        cysigyr_add_test(cysigyr_callable_container_regression tests/CallableAndContainerRegression.cpp)
         cysigyr_add_test(cysigyr_module_name_regression tests/ModuleNameRegression.cpp)
         target_compile_definitions(cysigyr_module_name_regression PRIVATE
             "CYSIGYR_CURRENT_MODULE_NAME=\"tests.named_module\"")
 
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             cysigyr_add_test(cysigyr_script_contract_regression tests/ScriptContractRegression.cpp)
+            # 0.2: execution contexts, asynchronous debugging (ScriptDebugGate), diagnostics ranges, callables.
+            cysigyr_add_test(cysigyr_script_extensions_regression tests/ScriptExtensionsRegression.cpp)
         endif()
 
         # Dedicated Stripped Modes Proof (EDITOR_META=0, SCRIPT_BINDINGS=0, SERIALIZATION_META=0)

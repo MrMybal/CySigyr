@@ -126,9 +126,11 @@ One executable per suite.
 | `cysigyr_static_order_ab`, `cysigyr_static_order_ba` | `tests/static_order/*.cpp`, the same three sources in opposite link orders |
 | `cysigyr_module_name_regression` | `tests/ModuleNameRegression.cpp`, with `CYSIGYR_CURRENT_MODULE_NAME="tests.named_module"` |
 | `cysigyr_script_contract_regression` | `tests/ScriptContractRegression.cpp` (script bindings) |
+| `cysigyr_script_extensions_regression` | `tests/ScriptExtensionsRegression.cpp` (script bindings): execution contexts, runtime callables, diagnostic ranges, asynchronous debugging with `ScriptDebugGate` |
+| `cysigyr_callable_container_regression` | `tests/CallableAndContainerRegression.cpp` (replaces global `operator new`): `ScriptCallable` / `ScriptFunction`, `const T&` binding, container types (`MapOps`, `BoxingOps`), script attributes |
 | `cysigyr_stripped_modes_test` | `tests/StrippedModesTest.cpp` plus the Core sources, compiled with every `CYSIGYR_WITH_*` at 0 |
 | `cysigyr_compile_out_off_test` | `tests/CompileOutOffTest.cpp`, `CYSIGYR_ENABLED=0`, headers only |
-| `cysigyr_schema_and_cabi_regression` | `tests/SchemaAndCAbiRegression.cpp` + `tests/CAbiPureCTest.c` (C11) |
+| `cysigyr_schema_and_cabi_regression` | `tests/SchemaAndCAbiRegression.cpp` + `tests/CAbiPureCTest.c` (C11; callables and script host from C) |
 | `cysigyr_audit_regression` | `tests/AuditRegression.cpp` |
 | `cysigyr_shared_registry_across_dlls` | `tests/SharedRegistryAcrossDlls.cpp` + plugin `tests/SharedModulePlugin.cpp` (shared build only) |
 
