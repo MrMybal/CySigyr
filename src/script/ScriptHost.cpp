@@ -3,11 +3,35 @@
 
 #include "cysigyr/script/ScriptHost.h"
 
+#include "../core/Trace.h"
+
 #include <mutex>
 
 namespace cysigyr {
 
 namespace {
+
+CYSIGYR_TRACE_VALUE_DEFINE(kTraceRuntimeCount, "CySigyr/Script/Runtimes", "runtimes", UInt64);
+
+#if CYSIGYR_DETAIL_TRACE_ON
+template <class Slots>
+[[nodiscard]] usize countRuntimes(const Slots& slots) noexcept {
+    usize count = 0;
+    for (const auto& slot : slots) {
+        count += slot.runtime != nullptr ? 1u : 0u;
+    }
+    return count;
+}
+
+/// "CySigyr/Script/<runtime>/<operation>": one site per runtime, created when it registers (MakeSite locks).
+[[nodiscard]] const void* makeRuntimeSite(std::string_view runtimeName, std::string_view operation) {
+    std::string name("CySigyr/Script/");
+    name.append(runtimeName);
+    name += '/';
+    name.append(operation);
+    return CYSIGYR_TRACE_MAKE_SITE(name);
+}
+#endif
 
 [[nodiscard]] bool hasExtensionInsensitive(std::string_view path, std::string_view ext) noexcept {
     if (ext.empty() || path.size() < ext.size()) {
@@ -76,6 +100,7 @@ bool ScriptHost::isInitialized() const noexcept {
 }
 
 cysokl::Status ScriptHost::initialize(TypeRegistry& registry) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/Initialize");
     std::lock_guard config(configMutex_);
     std::vector<std::pair<usize, RuntimePtr>> pending;
     {
@@ -118,6 +143,7 @@ cysokl::Status ScriptHost::initialize(TypeRegistry& registry) {
 }
 
 void ScriptHost::shutdown() noexcept {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/Shutdown");
     std::lock_guard config(configMutex_);
     std::vector<std::pair<RuntimePtr, bool>> doomed;
     TypeRegistry* regToDetach = nullptr;
@@ -131,6 +157,7 @@ void ScriptHost::shutdown() noexcept {
                 bumpGeneration(slot); // slots are kept: generations keep invalidating pre-shutdown handles
             }
         }
+        CYSIGYR_TRACE_VALUE_SET(kTraceRuntimeCount, u64{0});
         regToDetach = registry_;
         registry_ = nullptr;
     }
@@ -149,6 +176,7 @@ cysokl::Status ScriptHost::registerRuntime(std::unique_ptr<IScriptRuntime> runti
     if (runtime == nullptr || runtime->runtimeName().empty()) {
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "IScriptRuntime must be non-null with a non-empty name");
     }
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/RegisterRuntime");
     std::lock_guard config(configMutex_);
     TypeRegistry* registry = nullptr;
     {
@@ -169,6 +197,14 @@ cysokl::Status ScriptHost::registerRuntime(std::unique_ptr<IScriptRuntime> runti
         }
         initialized = true;
     }
+#if CYSIGYR_DETAIL_TRACE_ON
+    // Same runtime name, same sites: a runtime registered again (hot reload of its plugin) keeps its trace rows.
+    const void* invokeSite = makeRuntimeSite(shared->runtimeName(), "InvokeExport");
+    const void* tickSite = makeRuntimeSite(shared->runtimeName(), "Tick");
+#else
+    const void* invokeSite = nullptr;
+    const void* tickSite = nullptr;
+#endif
 
     std::unique_lock lock(mutex_);
     // Reuse an empty slot if available, bumping generation so old handles remain invalid.
@@ -176,15 +212,20 @@ cysokl::Status ScriptHost::registerRuntime(std::unique_ptr<IScriptRuntime> runti
         if (slot.runtime == nullptr) {
             slot.runtime = std::move(shared);
             slot.initialized = initialized;
+            slot.invokeTraceSite = invokeSite;
+            slot.tickTraceSite = tickSite;
             bumpGeneration(slot);
+            CYSIGYR_TRACE_VALUE_SET(kTraceRuntimeCount, static_cast<u64>(countRuntimes(slots_)));
             return cysokl::Status::success();
         }
     }
-    slots_.push_back(RuntimeSlot{std::move(shared), 1u, initialized});
+    slots_.push_back(RuntimeSlot{std::move(shared), 1u, initialized, invokeSite, tickSite});
+    CYSIGYR_TRACE_VALUE_SET(kTraceRuntimeCount, static_cast<u64>(countRuntimes(slots_)));
     return cysokl::Status::success();
 }
 
 cysokl::Status ScriptHost::unregisterRuntime(std::string_view runtimeName) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/UnregisterRuntime");
     std::lock_guard config(configMutex_);
     RuntimePtr doomed;
     bool wasInitialized = false;
@@ -199,6 +240,7 @@ cysokl::Status ScriptHost::unregisterRuntime(std::string_view runtimeName) {
         wasInitialized = slot->initialized;
         slot->initialized = false;
         bumpGeneration(*slot);
+        CYSIGYR_TRACE_VALUE_SET(kTraceRuntimeCount, static_cast<u64>(countRuntimes(slots_)));
     }
     if (wasInitialized) {
         doomed->shutdown();
@@ -239,6 +281,24 @@ ScriptHost::RuntimePtr ScriptHost::runtimeForHandle(HostScriptHandle handle) con
     std::shared_lock lock(mutex_);
     const RuntimeSlot* slot = findSlotByHandleLocked(handle);
     return slot != nullptr ? slot->runtime : nullptr;
+}
+
+ScriptHost::RuntimeRef ScriptHost::invokeTargetForHandle(HostScriptHandle handle) const noexcept {
+    std::shared_lock lock(mutex_);
+    const RuntimeSlot* slot = findSlotByHandleLocked(handle);
+    return slot != nullptr ? RuntimeRef{slot->runtime, slot->invokeTraceSite} : RuntimeRef{};
+}
+
+std::vector<ScriptHost::RuntimeRef> ScriptHost::snapshotTickTargets() const {
+    std::vector<RuntimeRef> out;
+    std::shared_lock lock(mutex_);
+    out.reserve(slots_.size());
+    for (const RuntimeSlot& slot : slots_) {
+        if (slot.runtime != nullptr && slot.initialized) {
+            out.push_back(RuntimeRef{slot.runtime, slot.tickTraceSite});
+        }
+    }
+    return out;
 }
 
 std::vector<ScriptHost::RuntimePtr> ScriptHost::snapshotRuntimes(bool initializedOnly) const {
@@ -289,6 +349,7 @@ usize ScriptHost::runtimeCount() const noexcept {
 
 cysokl::Result<HostScriptHandle> ScriptHost::loadScript(std::string_view runtimeName,
                                                         const ScriptLoadRequest& request) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/LoadScript");
     RuntimePtr runtime;
     u32 index = 0;
     u32 generation = 0;
@@ -314,6 +375,7 @@ cysokl::Result<HostScriptHandle> ScriptHost::loadScript(std::string_view runtime
 }
 
 cysokl::Result<HostScriptHandle> ScriptHost::loadScriptAuto(const ScriptLoadRequest& request) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/LoadScript");
     RuntimePtr runtime;
     u32 index = 0;
     u32 generation = 0;
@@ -345,6 +407,7 @@ cysokl::Result<HostScriptHandle> ScriptHost::loadScriptAuto(const ScriptLoadRequ
 }
 
 cysokl::Status ScriptHost::hotReloadScript(HostScriptHandle handle, const ScriptLoadRequest& request) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/HotReloadScript");
     const RuntimePtr runtime = runtimeForHandle(handle);
     if (runtime == nullptr) {
         return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
@@ -354,6 +417,7 @@ cysokl::Status ScriptHost::hotReloadScript(HostScriptHandle handle, const Script
 }
 
 cysokl::Status ScriptHost::unloadScript(HostScriptHandle handle) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/UnloadScript");
     const RuntimePtr runtime = runtimeForHandle(handle);
     if (runtime == nullptr) {
         return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
@@ -363,16 +427,19 @@ cysokl::Status ScriptHost::unloadScript(HostScriptHandle handle) {
 
 cysokl::Result<Variant> ScriptHost::invokeExport(HostScriptHandle handle, std::string_view exportName,
                                                  cysokl::Span<const Variant> args) {
-    const RuntimePtr runtime = runtimeForHandle(handle);
-    if (runtime == nullptr) {
+    const RuntimeRef target = invokeTargetForHandle(handle);
+    if (target.runtime == nullptr) {
         return cysokl::Status(cysokl::ErrorCode::NotFound, "Invalid or stale HostScriptHandle");
     }
-    return runtime->invokeExport(handle.moduleHandle, exportName, args);
+    CYSIGYR_TRACE_DYNAMIC_SCOPE(target.traceSite); // "CySigyr/Script/<runtime>/InvokeExport"
+    return target.runtime->invokeExport(handle.moduleHandle, exportName, args);
 }
 
 void ScriptHost::tick(f32 deltaSeconds) {
-    for (const RuntimePtr& runtime : snapshotRuntimes(true)) {
-        runtime->tick(deltaSeconds);
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/Tick");
+    for (const RuntimeRef& target : snapshotTickTargets()) {
+        CYSIGYR_TRACE_DYNAMIC_SCOPE(target.traceSite); // "CySigyr/Script/<runtime>/Tick"
+        target.runtime->tick(deltaSeconds);
     }
 }
 
@@ -506,6 +573,7 @@ void ScriptHost::setExceptionBreakMode(ScriptExceptionBreakMode mode) {
 }
 
 void ScriptHost::onModuleUnregistered(ModuleId moduleId) noexcept {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Script/ModuleUnregistered");
     // No host lock held while forwarding: a runtime may re-enter the host or the registry safely.
     for (const RuntimePtr& runtime : snapshotRuntimes(true)) {
         runtime->onModuleUnregistered(moduleId);

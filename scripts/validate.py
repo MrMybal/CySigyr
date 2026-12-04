@@ -7,6 +7,10 @@ The Cy* dependencies (CySokl, CySkalyr, CyKive) are taken from the official pref
 must announce their checkout's version. --deps-from-source rebuilds them from the latest commit instead
 (scripts/deps.py; add --reuse-deps to keep an existing build/deps prefix). Versions and revisions are printed.
 
+--cyinsight-source <CyInsightLib 0.1.1 checkout> adds an instrumented configuration (CYSIGYR_TRACE=ON): tests, the
+capture example that checks its own trace, and an installed package consumed with find_package. Without it the
+matrix has no network access and needs no SDK.
+
 The packages installed here go to build/validate-install-*: CySigyr's official prefixes (build/install...) are
 published by scripts/install_prefixes.py only.
 """
@@ -63,6 +67,8 @@ def main() -> int:
                              "using their official prefixes")
     parser.add_argument("--reuse-deps", action="store_true",
                         help="With --deps-from-source: keep an existing build/deps prefix")
+    parser.add_argument("--cyinsight-source", default=None,
+                        help="Local CyInsightLib 0.1.1 checkout: also validate the CYSIGYR_TRACE=ON configuration")
     args = parser.parse_args()
 
     env = build_environment()
@@ -127,6 +133,19 @@ def main() -> int:
     configure_build(off_dir, "Release", env, compiler="cl", dependency_prefixes=static_deps, tests=True,
                     examples=True, measurements=False, werror=True, shared=False, extra=["-DCYSIGYR_ENABLED=OFF"])
     run_tests(off_dir, "Release", env)
+
+    # 5. Optional: CYSIGYR_TRACE=ON against a local CyInsightLib checkout (never fetched here)
+    if args.cyinsight_source:
+        trace_dir = ROOT / "build" / "validate-msvc-trace"
+        install_trace = ROOT / "build" / "validate-install-trace"
+        configure_build(trace_dir, "Release", env, compiler="cl", dependency_prefixes=static_deps, tests=True,
+                        examples=True, measurements=False, werror=True, shared=False, trace=True,
+                        cyinsight_source=args.cyinsight_source)
+        run_tests(trace_dir, "Release", env)
+        if install_trace.exists():
+            shutil.rmtree(install_trace)
+        install(trace_dir, "Release", install_trace, env)
+        verify_consumer_find_package(install_trace, static_deps, env, "trace")
 
     log("ALL VALIDATION MATRIX CHECKS PASSED")
     return 0

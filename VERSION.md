@@ -65,6 +65,21 @@ Additions:
   (Variant copy 2.9 ns, call 2.6 ns, `ScriptFunction` call 5.6 ns, 0 allocations).
 - Not added: reflected free functions (expose them as static methods of a `TypeFlags::Namespace` type).
 
+Optional CyInsightLib 0.1.1 tracing (2026-12-04), off by default; an OFF build is unchanged and needs no SDK:
+
+- Added: CMake options `CYSIGYR_TRACE` (OFF) and `CYSIGYR_TRACE_FETCH` (ON), `cmake/CySigyrTrace.cmake` (a parent
+  target, else a shared CyInsightLib 0.1.1 package, else tag `v0.1.1`; a static runtime is refused), definition
+  `CYSIGYR_TRACE_ENABLED` exported by `CySigyr::Headers`, package variable `CySigyr_TRACE_ENABLED` and
+  `find_dependency(CyInsightLib 0.1.1)` in an instrumented package. Only the `.cpp` files are instrumented (private
+  link): instrumented and plain consumers share one ABI.
+- Added: scopes `CySigyr/Registry/*`, `CySigyr/Schema/*`, `CySigyr/Script/*`, `CySigyr/Debug/Parked`; one site per
+  runtime for its exports and ticks (`CySigyr/Script/<runtime>/InvokeExport`, `/Tick`, created at registration and
+  found again when the runtime registers again); values `CySigyr/Registry/Types`, `CySigyr/Script/Runtimes`; static
+  registration failures logged as warnings. The application owns the session; CySigyr never creates one.
+- Added: example `CyInsightCapture` (checks its own capture when built with tracing), test `cysigyr_trace_disabled`
+  (no SDK, no argument evaluated), `build.py --trace`, `--cyinsight-source`, `--cyinsight-prefix`,
+  `--no-trace-fetch`, `validate.py --cyinsight-source`, manual page "Debug with CyInsightLib".
+
 Fixes and optimizations to reflection, schema export and scripting lifecycle; Cyngine handoff (fiche 4):
 validated against the latest commits of CySokl, CySkalyr and CyKive, Clang 23.1.7, four build tiers.
 

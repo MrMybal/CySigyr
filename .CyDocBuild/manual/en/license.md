@@ -4,7 +4,7 @@ title: License and components
 description: Understand library and documentation dependency scopes.
 section: Reference
 order: 90
-revision: 1
+revision: 2
 next:
 ---
 
@@ -19,6 +19,7 @@ CySigyr is distributed under the MIT License, copyright © 2026 MrMybal CyberAli
 | [CySokl](https://github.com/MrMybal/CySokl) | [MIT](https://github.com/MrMybal/CySokl/blob/main/LICENSE) | Required C++ foundation |
 | [CySkalyr](https://github.com/MrMybal/CySkalyr) | [MIT](https://github.com/MrMybal/CySkalyr/blob/main/LICENSE) | Optional package lookup, disabled by default |
 | [CyKive](https://github.com/MrMybal/CyKive) | [MIT](https://github.com/MrMybal/CyKive/blob/main/LICENSE) | Optional package lookup, disabled by default |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/main/LICENSE) | Optional shared trace runtime (`CYSIGYR_TRACE`), disabled by default |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | MIT | This documentation reader and its generation tools |
 | marked / PrismJS | MIT | Build-time Markdown compilation / syntax highlighting |
 

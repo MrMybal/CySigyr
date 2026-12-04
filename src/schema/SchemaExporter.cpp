@@ -5,6 +5,8 @@
 
 #include "cysokl/hash/Hash.h"
 
+#include "../core/Trace.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -547,6 +549,7 @@ std::string SchemaDiff::toJson(bool prettyPrint) const {
 }
 
 u64 SchemaExporter::computeSchemaHash(const TypeRegistry& registry, ModuleId filterModule) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Schema/ComputeHash");
     SchemaExportOptions compactOpts{};
     compactOpts.prettyPrint = false;
     compactOpts.filterModule = filterModule;
@@ -555,6 +558,7 @@ u64 SchemaExporter::computeSchemaHash(const TypeRegistry& registry, ModuleId fil
 }
 
 std::string SchemaExporter::exportJson(const TypeRegistry& registry, const SchemaExportOptions& options) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Schema/ExportJson");
     // The hash is always computed over the compact body; when the export itself is compact, reuse it
     // instead of serializing the registry twice. The pretty body is indented one level (nested in "schema").
     SchemaExportOptions compactOpts = options;
@@ -590,6 +594,7 @@ std::string SchemaExporter::exportJson(const TypeRegistry& registry, const Schem
 }
 
 SchemaSnapshot SchemaExporter::captureSnapshot(const TypeRegistry& registry, ModuleId filterModule) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Schema/CaptureSnapshot");
     SchemaSnapshot snap{};
     snap.schemaHash = computeSchemaHash(registry, filterModule);
 
@@ -658,6 +663,7 @@ namespace {
 } // namespace
 
 SchemaDiff SchemaExporter::diff(const SchemaSnapshot& before, const SchemaSnapshot& after) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Schema/Diff");
     SchemaDiff out{};
 
     // --- Enums diff ----------------------------------------------------------------------------

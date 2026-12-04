@@ -3,6 +3,8 @@
 
 #include "cysigyr/script/ScriptDebugGate.h"
 
+#include "../core/Trace.h"
+
 #include <algorithm>
 #include <thread>
 
@@ -37,6 +39,8 @@ ScriptDebugGate::Parked* ScriptDebugGate::findLocked(ScriptThreadId thread) cons
 }
 
 ScriptDebugAction ScriptDebugGate::park(ScriptThreadId thread, cysokl::FunctionRef<void()> onParked) {
+    // The whole stop, inspection tasks included: the time a debugger held this script thread.
+    CYSIGYR_TRACE_SCOPE("CySigyr/Debug/Parked");
     Parked self{};
     self.thread = thread;
     self.osThread = std::this_thread::get_id();

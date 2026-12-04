@@ -120,13 +120,23 @@ private:
         RuntimePtr runtime;
         u32 generation = 1; ///< Never reset (slots are kept after shutdown) so stale handles stay invalid.
         bool initialized = false;
+        /// CyInsightLib sites of this runtime's exports and ticks (CYSIGYR_TRACE; null otherwise). Present in every
+        /// build so the layout never depends on tracing.
+        const void* invokeTraceSite = nullptr;
+        const void* tickTraceSite = nullptr;
+    };
+    struct RuntimeRef {
+        RuntimePtr runtime;
+        const void* traceSite = nullptr;
     };
 
     const RuntimeSlot* findSlotByNameLocked(std::string_view name) const noexcept;
     const RuntimeSlot* findSlotByPathLocked(std::string_view virtualPath) const noexcept;
     const RuntimeSlot* findSlotByHandleLocked(HostScriptHandle handle) const noexcept;
     RuntimePtr runtimeForHandle(HostScriptHandle handle) const noexcept;
+    RuntimeRef invokeTargetForHandle(HostScriptHandle handle) const noexcept;
     std::vector<RuntimePtr> snapshotRuntimes(bool initializedOnly) const;
+    std::vector<RuntimeRef> snapshotTickTargets() const;
     static void bumpGeneration(RuntimeSlot& slot) noexcept;
 
     // Lock order: configMutex_ -> mutex_. Runtime methods are never called while holding mutex_.

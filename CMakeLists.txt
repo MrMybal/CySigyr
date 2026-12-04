@@ -38,6 +38,17 @@ option(CYSIGYR_BUILD_EXAMPLES "Build CySigyr example programs" OFF)
 option(CYSIGYR_SANITIZE_ADDRESS "Build with AddressSanitizer (+ UBSan where supported)" OFF)
 option(CYSIGYR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for CySigyr targets" OFF)
 option(CYSIGYR_INSTALL "Generate install and find_package(CySigyr) export rules" ${PROJECT_IS_TOP_LEVEL})
+option(CYSIGYR_TRACE "Instrument CySigyr with the application's shared CyInsightLib runtime" OFF)
+option(CYSIGYR_TRACE_FETCH "Fetch CyInsightLib 0.1.1 if tracing is enabled and no target or package is available" ON)
+# With CYSIGYR_ENABLED=OFF there is no compiled source to instrument: tracing stays off and needs no SDK.
+if(CYSIGYR_TRACE AND CYSIGYR_ENABLED)
+    set(CYSIGYR_TRACE_ACTIVE ON)
+else()
+    set(CYSIGYR_TRACE_ACTIVE OFF)
+    if(CYSIGYR_TRACE)
+        message(STATUS "CySigyr: CYSIGYR_TRACE ignored, CYSIGYR_ENABLED is OFF")
+    endif()
+endif()
 
 # Module identifier of the CYSIGYR_REFLECT declarations compiled by CySigyr's own targets (tests, examples).
 # Consumers set the CYSIGYR_CURRENT_MODULE_NAME definition per module themselves (docs/BuildManifest.md).
@@ -200,10 +211,11 @@ function(cysigyr_apply_compiler_flags target)
         if(CYSIGYR_CYNGINE_STRICT)
             target_compile_options(${target} PRIVATE -Werror -g -fno-omit-frame-pointer -ffp-contract=off)
             target_link_options(${target} PRIVATE -fuse-ld=lld)
-            # Cyngine links libstdc++ into the executable. Not when a C++ shared library (CySigyr itself) shares
-            # the process: one copy of libstdc++ only.
+            # Cyngine links libstdc++ into the executable. Not when a C++ shared library (CySigyr itself, the
+            # trace runtime) shares the process: one copy of libstdc++ only.
             get_target_property(_type ${target} TYPE)
-            if(_type STREQUAL "EXECUTABLE" AND NOT CYSIGYR_BUILD_SHARED AND NOT CYSIGYR_SANITIZE_ADDRESS)
+            if(_type STREQUAL "EXECUTABLE" AND NOT CYSIGYR_BUILD_SHARED AND NOT CYSIGYR_SANITIZE_ADDRESS
+               AND NOT CYSIGYR_TRACE_ACTIVE)
                 target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
             endif()
         endif()
@@ -254,6 +266,8 @@ target_include_directories(cysigyr_headers
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(cysigyr_headers INTERFACE CySokl::CySokl)
+# 1 when the compiled sources are instrumented (CYSIGYR_TRACE): an application can test it before its own CYI_ calls.
+target_compile_definitions(cysigyr_headers INTERFACE CYSIGYR_TRACE_ENABLED=$<BOOL:${CYSIGYR_TRACE_ACTIVE}>)
 
 # Propagate compile-out flags explicitly when disabled at project level so all consumers
 # share the exact same ABI/stripping configuration. When left ON (default), Macros.h defaults
@@ -423,6 +437,9 @@ endif()
 set_target_properties(cysigyr PROPERTIES EXPORT_NAME CySigyr)
 list(APPEND _cysigyr_export_targets cysigyr)
 
+# Optional CyInsightLib instrumentation of the compiled sources (CYSIGYR_TRACE).
+include(cmake/CySigyrTrace.cmake)
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -444,7 +461,15 @@ if(CYSIGYR_BUILD_TESTS)
         target_link_libraries(${name} PRIVATE CySigyr::CySigyr)
         add_test(NAME ${name} COMMAND ${name})
         cysigyr_configure_test_env(${name})
+        cysigyr_deploy_trace_runtime(${name})
     endfunction()
+
+    # Disabled instrumentation needs no CyInsightLib header or runtime and evaluates no argument.
+    add_executable(cysigyr_trace_disabled tests/TraceDisabled.cpp)
+    cysigyr_apply_compiler_flags(cysigyr_trace_disabled)
+    target_compile_definitions(cysigyr_trace_disabled PRIVATE CYSIGYR_TRACE_ENABLED=0)
+    add_test(NAME cysigyr_trace_disabled COMMAND cysigyr_trace_disabled)
+    cysigyr_configure_test_env(cysigyr_trace_disabled)
 
     # Dedicated Compile-Out OFF Proof: linked ONLY to CySigyr::Headers (ZERO CySigyr::Core linkage!)
     add_executable(cysigyr_compile_out_off_test tests/CompileOutOffTest.cpp)
@@ -495,8 +520,13 @@ if(CYSIGYR_BUILD_TESTS)
                 CYSIGYR_WITH_SERIALIZATION_META=0
             )
             target_link_libraries(cysigyr_stripped_modes_test PRIVATE CySigyr::Headers)
+            if(CYSIGYR_TRACE_ACTIVE)
+                # The Core sources it compiles are instrumented like Core's.
+                target_link_libraries(cysigyr_stripped_modes_test PRIVATE CyInsightLib::CyInsightLib)
+            endif()
             add_test(NAME cysigyr_stripped_modes_test COMMAND cysigyr_stripped_modes_test)
             cysigyr_configure_test_env(cysigyr_stripped_modes_test)
+            cysigyr_deploy_trace_runtime(cysigyr_stripped_modes_test)
         endif()
 
         if(CYSIGYR_BUILD_CABI AND CYSIGYR_WITH_SCRIPT_BINDINGS)
@@ -537,6 +567,7 @@ if(CYSIGYR_BUILD_MEASUREMENTS AND CYSIGYR_ENABLED AND CYSIGYR_WITH_SCRIPT_BINDIN
     add_executable(cysigyr_measurements tests/Measurements.cpp)
     cysigyr_apply_compiler_flags(cysigyr_measurements)
     target_link_libraries(cysigyr_measurements PRIVATE CySigyr::CySigyr)
+    cysigyr_deploy_trace_runtime(cysigyr_measurements)
 endif()
 
 if(CYSIGYR_BUILD_EXAMPLES)
@@ -551,10 +582,17 @@ if(CYSIGYR_BUILD_EXAMPLES)
     endif()
 
     if(CYSIGYR_ENABLED AND CYSIGYR_WITH_SCRIPT_BINDINGS)
-        foreach(_ex IN ITEMS BasicReflectionAndInvoke HotReloadModuleScopeDemo MockScriptRuntimePlugin)
+        foreach(_ex IN ITEMS BasicReflectionAndInvoke HotReloadModuleScopeDemo MockScriptRuntimePlugin CyInsightCapture)
             add_executable(cysigyr_example_${_ex} examples/${_ex}.cpp)
             cysigyr_apply_compiler_flags(cysigyr_example_${_ex})
             target_link_libraries(cysigyr_example_${_ex} PRIVATE CySigyr::CySigyr)
+            if(_ex STREQUAL "CyInsightCapture" AND CYSIGYR_TRACE_ACTIVE)
+                # The application owns the session and reads its capture back (CyInsightLib::Trace).
+                find_package(Threads REQUIRED)
+                target_link_libraries(cysigyr_example_${_ex} PRIVATE
+                    CyInsightLib::CyInsightLib CyInsightLib::Trace Threads::Threads)
+            endif()
+            cysigyr_deploy_trace_runtime(cysigyr_example_${_ex})
             if(CYSIGYR_BUILD_TESTS)
                 add_test(NAME cysigyr_example_${_ex} COMMAND cysigyr_example_${_ex})
                 cysigyr_configure_test_env(cysigyr_example_${_ex})

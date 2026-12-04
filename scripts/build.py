@@ -7,6 +7,10 @@ Examples:
     python scripts/build.py --shared                          # shared DLL/.so/.dylib build
     python scripts/build.py --install-prefix build/install    # install CySigyr package
     python scripts/build.py --deps                            # rebuild CySokl/CySkalyr/CyKive from source first
+    python scripts/build.py --examples --trace --cyinsight-source ../CyInsightLib   # CyInsightLib tracing
+
+The default build has no network access. --trace (CYSIGYR_TRACE) may fetch CyInsightLib 0.1.1 unless a package
+(--cyinsight-prefix), a local checkout (--cyinsight-source) or --no-trace-fetch is given.
 
 Dependencies (CySokl, CySkalyr, CyKive), never a pinned version, are found in this order:
   1. --cysokl-prefix / CYSOKL_PREFIX: one prefix holding all three, used as is;
@@ -122,6 +126,9 @@ def configure_build(
     asan: bool = False,
     werror: bool = True,
     shared: bool = False,
+    trace: bool = False,
+    trace_fetch: bool = True,
+    cyinsight_source: str | None = None,
     extra: list[str] | None = None,
 ) -> None:
     cmake = tool("cmake", env)
@@ -140,7 +147,11 @@ def configure_build(
         f"-DCYSIGYR_SANITIZE_ADDRESS={'ON' if asan else 'OFF'}",
         f"-DCYSIGYR_WARNINGS_AS_ERRORS={'ON' if werror else 'OFF'}",
         f"-DCYSIGYR_BUILD_SHARED={'ON' if shared else 'OFF'}",
+        f"-DCYSIGYR_TRACE={'ON' if trace else 'OFF'}",
+        f"-DCYSIGYR_TRACE_FETCH={'ON' if trace_fetch else 'OFF'}",
     ]
+    if cyinsight_source:
+        cmd.append(f"-DFETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB={Path(cyinsight_source).resolve().as_posix()}")
     cmd.append(f"-DCMAKE_PREFIX_PATH={';'.join(p.as_posix() for p in dependency_prefixes)}")
     path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
     if shutil.which("ninja", path=env.get(path_key)):
@@ -198,6 +209,11 @@ def main() -> int:
     parser.add_argument("--shared", action="store_true")
     parser.add_argument("--install-prefix", default=None)
     parser.add_argument("--cmake-arg", action="append", default=[], help="Extra -D... CMake argument")
+    parser.add_argument("--trace", action="store_true", help="Enable the optional CyInsightLib tracing (CYSIGYR_TRACE)")
+    parser.add_argument("--cyinsight-source", default=None, help="Use a local CyInsightLib checkout with --trace")
+    parser.add_argument("--cyinsight-prefix", default=None, help="Use an installed shared CyInsightLib package with --trace")
+    parser.add_argument("--no-trace-fetch", action="store_true",
+                        help="With --trace, require a supplied CyInsightLib package or target; never fetch")
     parser.add_argument("--deps", action="store_true",
                         help="Rebuild CySokl, CySkalyr and CyKive from their latest commit first (scripts/deps.py)")
     args = parser.parse_args()
@@ -212,22 +228,28 @@ def main() -> int:
         prefixes = [build_host_dependencies(env, compiler=deps_compiler)]
     if prefixes is None:
         prefixes = default_dependency_prefixes(args.shared)
+    configure_prefixes = list(prefixes)
+    if args.cyinsight_prefix:
+        configure_prefixes.append(Path(args.cyinsight_prefix).resolve())
     configure_build(
         build_dir,
         args.config,
         env,
         compiler=args.compiler,
-        dependency_prefixes=prefixes,
+        dependency_prefixes=configure_prefixes,
         tests=not args.no_tests,
         examples=args.examples,
         measurements=args.measurements,
         asan=args.asan,
         werror=not args.no_werror,
         shared=args.shared,
+        trace=args.trace,
+        trace_fetch=not args.no_trace_fetch,
+        cyinsight_source=args.cyinsight_source,
         extra=args.cmake_arg,
     )
     if not args.no_tests:
-        run_tests(build_dir, args.config, with_runtime_path(env, prefixes))
+        run_tests(build_dir, args.config, with_runtime_path(env, configure_prefixes))
     if args.install_prefix:
         install(build_dir, args.config, (ROOT / args.install_prefix).resolve(), env)
     log("done")

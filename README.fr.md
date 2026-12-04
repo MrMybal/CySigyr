@@ -36,6 +36,7 @@ Une application peut lier les cibles CMake séparément ou supprimer la réflexi
 - **Contrat de scripting** : plusieurs runtimes externes, contextes d’exécution aux limites propres, interfaces de débogage bloquante et asynchrone (style DAP), attributs destinés aux scripts.
 - **Interopérabilité** : en-tête compatible C99/C11, schémas JSON déterministes et comparaison de schémas.
 - **Profils de compilation** : suppression complète de la réflexion ou retrait sélectif des métadonnées d’éditeur, de scripting et de sérialisation.
+- **Traçage (facultatif)** : `CYSIGYR_TRACE` enregistre les enregistrements, exports de schémas, appels de scripts et arrêts du débogueur avec le runtime partagé [CyInsightLib](https://github.com/MrMybal/CyInsightLib) de l’application ; désactivé par défaut, aucun SDK n’est alors nécessaire.
 
 ---
 
@@ -83,6 +84,7 @@ CySigyr utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien.
 | [CySokl](https://github.com/MrMybal/CySokl) | [MIT](https://github.com/MrMybal/CySokl/blob/main/LICENSE) | Bibliothèque de base C++ obligatoire |
 | [CySkalyr](https://github.com/MrMybal/CySkalyr) | [MIT](https://github.com/MrMybal/CySkalyr/blob/main/LICENSE) | Recherche de paquet CMake optionnelle, désactivée par défaut |
 | [CyKive](https://github.com/MrMybal/CyKive) | [MIT](https://github.com/MrMybal/CyKive/blob/main/LICENSE) | Recherche de paquet CMake optionnelle, désactivée par défaut |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/main/LICENSE) | Runtime de trace partagé optionnel (`CYSIGYR_TRACE`), désactivé par défaut |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT et notices du lecteur](Documentation/DocData/THIRD_PARTY_NOTICES.txt) | Génération documentaire et lecteur distribué ; aucune dépendance du runtime C++ |
 
 Conservez les licences et notices complètes fournies avec chaque composant. Ce tableau en indique le périmètre.

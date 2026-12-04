@@ -23,12 +23,16 @@ src/schema/SchemaExporter.cpp
 
 Script contract (CySigyr::ScriptContract) — only with CYSIGYR_WITH_SCRIPT_BINDINGS=1
 src/script/ScriptHost.cpp
+src/script/ScriptDebugGate.cpp
 
 C ABI (CySigyr::CAbi)
 src/c_api/cysigyr_c.cpp
+src/c_api/cysigyr_script_c.cpp
 ```
 
-Include directory: `include/`. Public headers never include an operating-system header.
+Include directory: `include/`. Public headers never include an operating-system header. Private
+headers beside the sources: `src/c_api/CAbiInternal.h`, `src/core/Trace.h` (tracing macros, found
+through relative includes).
 
 Grouping sources (unity build): supported. Each target's sources compile as one translation unit
 (CMake `UNITY_BUILD`, batch size 0); `scripts/validate_cyngine.py` checks it with Clang 23 in the
@@ -45,10 +49,11 @@ Test tier on Windows and Linux, tests passing.
 | `CYSIGYR_ENABLED` | every user | Default 1. 0 compiles every `CYSIGYR_REFLECT` away (headers only, no runtime). |
 | `CYSIGYR_WITH_EDITOR_META`, `CYSIGYR_WITH_SCRIPT_BINDINGS`, `CYSIGYR_WITH_SERIALIZATION_META` | CySigyr and every user, same value everywhere | Default 1. A mismatch between objects is a link error (`#pragma detect_mismatch`, MSVC / clang-cl). |
 | `CYSIGYR_WITH_CYSKALYR=1`, `CYSIGYR_WITH_CYKIVE=1` | every user | Optional integrations (definition only; link CySkalyr / CyKive). |
+| `CYSIGYR_TRACE_ENABLED` | CySigyr sources, optional | Default 0. 1 instruments the `.cpp` files with CyInsightLib 0.1.1 (`src/core/Trace.h`); they then need the SDK headers and the application's shared `CyInsightLib::CyInsightLib` runtime. Public headers never read it: objects built with and without it link together. |
 | `CYSIGYR_CURRENT_MODULE_NAME` | per module, optional | A string literal, e.g. `"game.plugin"`. The module of every plain `CYSIGYR_REFLECT` / `CYSIGYR_REFLECT_ENUM` of the translation unit (`ModuleId::fromName` of it); without it, `cysigyr.default`. Set it per plugin so that `TypeRegistry::unregisterModule` removes that plugin's types alone. `CYSIGYR_REFLECT_IN_MODULE` overrides it for one declaration. |
 
-CySigyr follows CySokl for assertions; it has no trace macro and sets no `CYSIGYR_HAS_...`
-definition.
+CySigyr follows CySokl for assertions and sets no `CYSIGYR_HAS_...` definition. Its trace macros
+(`CYSIGYR_TRACE_*`) are private to its sources.
 
 ## Shader programs
 
@@ -65,6 +70,7 @@ None beyond the C++ standard library (and what CySokl links: `pthread` on Linux)
 | CySokl | yes | Latest commit of its repository: no version is pinned. |
 | CySkalyr | only with `CYSIGYR_WITH_CYSKALYR` | Latest commit. |
 | CyKive | only with `CYSIGYR_WITH_CYKIVE` | Latest commit. |
+| CyInsightLib | only with `CYSIGYR_TRACE_ENABLED=1` | 0.1.1, shared runtime (the one the application and its other modules use). |
 
 `find_package(CySokl)` carries no version. Each sibling checkout (`../CySokl`, `../CySkalyr`,
 `../CyKive`, or `CYSOKL_SOURCE_DIR`, `CYSKALYR_SOURCE_DIR`, `CYKIVE_SOURCE_DIR`) publishes official

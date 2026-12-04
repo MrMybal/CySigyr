@@ -4,7 +4,7 @@ title: Licence et composants
 description: Comprendre le périmètre des dépendances de la bibliothèque et du manuel.
 section: Référence
 order: 90
-sourceRevision: 1
+sourceRevision: 2
 next:
 ---
 
@@ -19,6 +19,7 @@ CySigyr est distribué sous licence MIT, copyright © 2026 MrMybal CyberAlien. C
 | [CySokl](https://github.com/MrMybal/CySokl) | [MIT](https://github.com/MrMybal/CySokl/blob/main/LICENSE) | Base C++ obligatoire |
 | [CySkalyr](https://github.com/MrMybal/CySkalyr) | [MIT](https://github.com/MrMybal/CySkalyr/blob/main/LICENSE) | Recherche optionnelle de paquet, désactivée par défaut |
 | [CyKive](https://github.com/MrMybal/CyKive) | [MIT](https://github.com/MrMybal/CyKive/blob/main/LICENSE) | Recherche optionnelle de paquet, désactivée par défaut |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) | [MIT](https://github.com/MrMybal/CyInsightLib/blob/main/LICENSE) | Runtime de trace partagé optionnel (`CYSIGYR_TRACE`), désactivé par défaut |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | MIT | Lecteur documentaire et outils de génération |
 | marked / PrismJS | MIT | Compilation Markdown / coloration syntaxique à la génération |
 

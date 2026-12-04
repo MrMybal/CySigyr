@@ -6,6 +6,8 @@
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hash.h"
 
+#include "../core/Trace.h"
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -15,6 +17,8 @@ namespace cysigyr {
 namespace {
 
 constexpr u32 kMaxInheritanceDepth = 32;
+
+CYSIGYR_TRACE_VALUE_DEFINE(kTraceTypeCount, "CySigyr/Registry/Types", "types", UInt64);
 
 /// The registry the host installed, if any (see TypeRegistry::installGlobal). The library never owns one.
 std::atomic<TypeRegistry*> gGlobal{nullptr};
@@ -315,6 +319,7 @@ TypeRegistry::~TypeRegistry() {
 }
 
 usize TypeRegistry::registerStaticDeclarations() {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterStaticDeclarations");
     // The list is copied first: registering allocates and takes the registry lock, which the list lock must
     // never wait for.
     std::vector<detail::StaticDeclaration*> pending;
@@ -415,6 +420,7 @@ cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
     if (TypeId::fromName(meta.canonicalName) != meta.id) {
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "TypeMeta id does not match XXH64 of canonicalName");
     }
+    CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterType");
     fillNameHashes(meta);
     auto owned = std::make_shared<const TypeMeta>(std::move(meta));
 
@@ -433,6 +439,7 @@ cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
     types_.emplace(id, std::move(owned));
     staleIndex.swap(flatIndex_); // a new type can be a base of an already indexed type
     generation_.store(nextGeneration(), std::memory_order_release);
+    CYSIGYR_TRACE_VALUE_SET(kTraceTypeCount, static_cast<u64>(types_.size()));
     return cysokl::Status::success();
 }
 
@@ -443,6 +450,7 @@ cysokl::Status TypeRegistry::registerEnum(EnumMeta meta) {
     if (TypeId::fromName(meta.canonicalName) != meta.id) {
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "EnumMeta id does not match XXH64 of canonicalName");
     }
+    CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterEnum");
     auto owned = std::make_shared<const EnumMeta>(std::move(meta));
 
     std::unique_lock lock(mutex_);
@@ -508,6 +516,7 @@ bool TypeRegistry::unregisterType(TypeId id, ModuleId ownerModule) { return remo
 bool TypeRegistry::unregisterEnum(TypeId id, ModuleId ownerModule) { return removeOne(id, true, true, ownerModule); }
 
 usize TypeRegistry::unregisterModule(ModuleId moduleId) {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Registry/UnregisterModule");
     usize removed = 0;
     std::vector<std::shared_ptr<const TypeMeta>> doomedTypes;
     std::vector<std::shared_ptr<const EnumMeta>> doomedEnums;
@@ -539,6 +548,7 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
         if (removed > 0) {
             generation_.store(nextGeneration(), std::memory_order_release);
         }
+        CYSIGYR_TRACE_VALUE_SET(kTraceTypeCount, static_cast<u64>(types_.size()));
         listenersSnapshot = listeners_;
     }
 
@@ -584,6 +594,7 @@ void TypeRegistry::removeModuleListener(IModuleLifecycleListener* listener) {
 }
 
 void TypeRegistry::clear() {
+    CYSIGYR_TRACE_SCOPE("CySigyr/Registry/Clear");
     TypeMap doomedTypes;
     std::unordered_map<TypeId, std::shared_ptr<const EnumMeta>> doomedEnums;
     std::vector<IModuleLifecycleListener*> listenersSnapshot;
@@ -597,6 +608,7 @@ void TypeRegistry::clear() {
         staticRegistrationFailures_.clear(); // the declarations are retried on the next registerStaticDeclarations
         listenersSnapshot = listeners_;
     }
+    CYSIGYR_TRACE_VALUE_SET(kTraceTypeCount, u64{0});
     forgetDeclarations(*this, nullptr, 0);
     std::vector<ModuleId> modules;
     for (const auto& [id, meta] : doomedTypes) {
@@ -627,6 +639,7 @@ void TypeRegistry::recordStaticRegistrationFailure(std::string_view canonicalNam
     std::string entry(canonicalName);
     entry += ": ";
     entry += status.message();
+    CYSIGYR_TRACE_LOG(Warning, "CySigyr/Registry", entry.c_str());
     std::unique_lock lock(mutex_);
     staticRegistrationFailures_.push_back(std::move(entry));
 }
