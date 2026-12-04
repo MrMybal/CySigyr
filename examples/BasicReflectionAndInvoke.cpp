@@ -38,6 +38,9 @@ CYSIGYR_REFLECT(HealthComponent, "game.HealthComponent") {
 }
 
 int main() {
+    // The program owns the global registry: GlobalRegistryScope installs one and registers every
+    // CYSIGYR_REFLECT declaration into it, and releases everything when main returns.
+    GlobalRegistryScope registry;
     TypeRegistry& reg = TypeRegistry::global();
     HealthComponent health{};
     AnyMutView view = AnyMutView::from(health);

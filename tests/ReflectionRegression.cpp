@@ -377,4 +377,9 @@ CYSIGYR_TEST(ConcurrentRegistryReads) {
     CYSIGYR_CHECK(ok.load());
 }
 
-int main() { return cysigyr::test::runAll("CySigyr.ReflectionRegression"); }
+int main() {
+    // The host owns the global registry: installed here, with every CYSIGYR_REFLECT declaration registered,
+    // and destroyed (nothing left allocated) when main returns.
+    const cysigyr::GlobalRegistryScope registry;
+    return cysigyr::test::runAll("CySigyr.ReflectionRegression");
+}

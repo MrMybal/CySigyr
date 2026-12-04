@@ -5,7 +5,7 @@ description: Installer CySigyr et créer un objet réfléchi minimal.
 section: Guide
 parent: overview
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 previous: overview
 next: architecture
 ---
@@ -59,6 +59,7 @@ CYSIGYR_REFLECT(Health, "game.Health") {
 }
 
 int main() {
+    cysigyr::GlobalRegistryScope scope; // le programme possède le registre global
     Health health;
     auto& registry = cysigyr::TypeRegistry::global();
     auto result = registry.getField(cysigyr::AnyView::from(health), "hp");

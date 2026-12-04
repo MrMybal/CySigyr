@@ -6,6 +6,11 @@ Examples:
     python scripts/build.py --config RelWithDebInfo --compiler clang-cl --asan
     python scripts/build.py --shared                          # shared DLL/.so/.dylib build
     python scripts/build.py --install-prefix build/install    # install CySigyr package
+    python scripts/build.py --deps                            # first rebuild CySokl/CySkalyr/CyKive (latest)
+
+Dependencies (CySokl, CySkalyr, CyKive) are taken from the latest commit of their checkouts, never a pinned
+version: scripts/deps.py builds them into build/deps/host-<compiler>-<config>/prefix, which is the default prefix
+here (CYSOKL_PREFIX or --cysokl-prefix override it).
 """
 
 from __future__ import annotations
@@ -18,8 +23,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Prefix filled by scripts/deps.py (latest commit of every Cy* dependency).
 DEFAULT_CYSOKL_PREFIX = Path(
-    os.environ.get("CYSOKL_PREFIX", str(ROOT.parent / "CySokl" / "build" / "install"))
+    os.environ.get("CYSOKL_PREFIX", str(ROOT / "build" / "deps" / "host-cl-release" / "prefix"))
 ).expanduser().resolve()
 
 
@@ -170,11 +176,18 @@ def main() -> int:
     parser.add_argument("--shared", action="store_true")
     parser.add_argument("--install-prefix", default=None)
     parser.add_argument("--cmake-arg", action="append", default=[], help="Extra -D... CMake argument")
+    parser.add_argument("--deps", action="store_true",
+                        help="Rebuild CySokl, CySkalyr and CyKive from their latest commit first (scripts/deps.py)")
     args = parser.parse_args()
 
     env = build_environment()
     build_dir = ROOT / (args.build_dir or f"build/{args.config.lower()}")
     cysokl_prefix = Path(args.cysokl_prefix).resolve() if args.cysokl_prefix else None
+    if args.deps:
+        from deps import build_host_dependencies
+
+        deps_compiler = args.compiler if args.compiler in ("cl", "clang-cl") else "cl"
+        cysokl_prefix = build_host_dependencies(env, compiler=deps_compiler)
     configure_build(
         build_dir,
         args.config,

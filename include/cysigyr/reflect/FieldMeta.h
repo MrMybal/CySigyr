@@ -17,6 +17,33 @@
 
 namespace cysigyr {
 
+/// Element access for a sequence field (cysokl::Vector<T>), so that a host can read and write it element by
+/// element (as text, for instance): each element is a typed, zero-copy view. One constant instance per
+/// sequence type (static storage, never freed).
+struct SequenceOps {
+    TypeId elementTypeId{};
+    usize (*size)(const void* sequence) noexcept = nullptr;
+    /// nullptr when `index` is out of range.
+    void* (*element)(void* sequence, usize index) noexcept = nullptr;
+    const void* (*constElement)(const void* sequence, usize index) noexcept = nullptr;
+    /// Grows with default-constructed elements or shrinks. nullptr when the element is not default-constructible.
+    cysokl::Status (*resize)(void* sequence, usize count) noexcept = nullptr;
+
+    /// Typed view of element `index` of `sequence` (a view of the sequence itself, e.g. FieldMeta::view or
+    /// TypeRegistry::fieldView). Invalid when out of range.
+    [[nodiscard]] AnyView at(AnyView sequence, usize index) const noexcept {
+        const void* p = sequence.isValid() ? constElement(sequence.rawPtr(), index) : nullptr;
+        return p != nullptr ? AnyView::fromRaw(p, elementTypeId) : AnyView{};
+    }
+    [[nodiscard]] AnyMutView at(AnyMutView sequence, usize index) const noexcept {
+        void* p = sequence.isValid() ? element(sequence.rawPtr(), index) : nullptr;
+        return p != nullptr ? AnyMutView::fromRaw(p, elementTypeId) : AnyMutView{};
+    }
+    [[nodiscard]] usize count(AnyView sequence) const noexcept {
+        return sequence.isValid() ? size(sequence.rawPtr()) : 0;
+    }
+};
+
 struct FieldMeta {
     static constexpr usize kInvalidOffset = ~usize{0};
 
@@ -28,10 +55,14 @@ struct FieldMeta {
     FieldId id{};
     TypeId typeId{};
     TypeId ownerTypeId{};
+    /// Byte offset of the field inside an instance of the owner type. Recorded for every field that is not
+    /// reached through a virtual base (standard-layout or not: bases with fields, a vtable, std::string members).
     usize offset = kInvalidOffset;
     usize size = 0;
     usize alignment = 0;
     FieldFlags flags = FieldFlags::None;
+    bool isConstMember = false; ///< Declared `const`: never written, not even through a mutable view.
+    const SequenceOps* sequence = nullptr; ///< Set for cysokl::Vector<T> fields: element-by-element access.
     Variant defaultValue{};
     GetterFn getter = nullptr;
     SetterFn setter = nullptr;
@@ -63,6 +94,26 @@ struct FieldMeta {
             return nullptr;
         }
         return static_cast<const byte*>(instance) + offset;
+    }
+
+    /// Zero-copy typed view of this field inside `instance`: no copy and no allocation, whatever the field's
+    /// size. Invalid (default view) when the field has no direct offset (reached through a virtual base) or when
+    /// `instance` is not of the owner type. Use TypeRegistry::fieldView for inherited fields and dotted paths.
+    [[nodiscard]] AnyView view(AnyView instance) const noexcept {
+        if (!instance.isValid() || !hasDirectOffset() || (ownerTypeId.isValid() && instance.typeId() != ownerTypeId)) {
+            return {};
+        }
+        return AnyView::fromRaw(static_cast<const byte*>(instance.rawPtr()) + offset, typeId);
+    }
+
+    /// Mutable counterpart of view(AnyView). Also invalid for a `const` member. Writing through the view is raw
+    /// access: the ReadOnly policy flag is enforced by set() / TypeRegistry::setField, not here.
+    [[nodiscard]] AnyMutView view(AnyMutView instance) const noexcept {
+        if (isConstMember || !instance.isValid() || !hasDirectOffset() ||
+            (ownerTypeId.isValid() && instance.typeId() != ownerTypeId)) {
+            return {};
+        }
+        return AnyMutView::fromRaw(static_cast<byte*>(instance.rawPtr()) + offset, typeId);
     }
 
     [[nodiscard]] cysokl::Result<Variant> get(AnyView instance) const noexcept {

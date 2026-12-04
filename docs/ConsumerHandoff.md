@@ -46,7 +46,32 @@ Installed layout:
 
 ## 2. One `TypeRegistry` per Process (Static vs Shared DLL Builds)
 
-Just like `CySokl`'s `Name` table, `CySigyr::TypeRegistry::global()` holds process-wide reflection state:
+`CySigyr::TypeRegistry::global()` is the process-wide registry, but the library never creates it: the host
+makes a `TypeRegistry` when it starts, installs it, registers the static declarations and destroys it when it
+stops. Nothing is allocated before `main` and nothing is left afterwards.
+
+```cpp
+int main() {
+    cysigyr::TypeRegistry registry;                  // or: cysigyr::GlobalRegistryScope scope;
+    cysigyr::TypeRegistry::installGlobal(&registry); // global() panics while none is installed
+    registry.registerStaticDeclarations();           // every CYSIGYR_REFLECT, sorted by name then module id
+    // ... run ...
+}                                                    // ~TypeRegistry uninstalls itself and frees everything
+```
+
+- `CYSIGYR_REFLECT` / `CYSIGYR_REFLECT_ENUM` only link a static declaration into a list (no allocation, no
+  registry) until `registerStaticDeclarations()`. The order is by canonical name then module id, so the link
+  order never matters and a duplicate name always keeps the lower module id (the other is reported by
+  `staticRegistrationFailures()`).
+- A plugin loaded while a global registry is installed registers its declarations at once, and removes them
+  when it unloads (its static objects are destroyed).
+- `unregisterModule`, `unregisterType` and `clear` make the declarations registrable again: a recreated
+  registry, or a module removed then re-added, gets its types back with another `registerStaticDeclarations()`.
+- C hosts: `cysigyr_registry_create`, `cysigyr_install_global_registry`,
+  `cysigyr_registry_register_static_declarations`, `cysigyr_registry_destroy`; call
+  `cysigyr_release_thread_buffers()` on each thread that used the C ABI before stopping.
+
+Static or shared library:
 
 | Setup | Build Option | When to use |
 | --- | --- | --- |
@@ -64,10 +89,10 @@ Shared build rules:
 ### Module & Hot-Reload Lifecycle
 
 1. Tag every reloadable module/DLL with a deterministic `ModuleId`:
-   - Either define `-DCYSIGYR_CURRENT_MODULE_NAME="MyPlugin"` on the plugin target (every `CYSIGYR_REFLECT(...)` in that TU automatically uses that `ModuleId`),
+   - Either define `-DCYSIGYR_CURRENT_MODULE_NAME="MyPlugin"` on the plugin target (every `CYSIGYR_REFLECT(...)` in that TU automatically uses that `ModuleId`; see `docs/BuildManifest.md`),
    - Or use `cysigyr::ModuleRegistrationScope scope(TypeRegistry::global(), ModuleId::fromName("MyPlugin"))`.
 2. Before unloading a plugin DLL:
-   - Call `TypeRegistry::global().unregisterModule(moduleId)` (or destroy its `ModuleRegistrationScope`).
+   - Static declarations of the plugin leave the registry by themselves when the DLL unloads; types added with a `ModuleRegistrationScope` leave when it is destroyed, or call `TypeRegistry::global().unregisterModule(moduleId)`.
    - `TypeRegistry::unregisterModule` atomically removes all `TypeMeta` and `EnumMeta` owned by `moduleId`, notifies all `IModuleLifecycleListener`s (including `ScriptHost::onModuleUnregistered(moduleId)`) while metadata pointers are still readable for cache invalidation, and then destroys the removed metadata cleanly (0 dangling pointers, verified under ASan/UBSan).
    - Call `signal.disconnectModule(moduleId)` on long-lived host objects if plugin listeners subscribed to host signals.
 3. Host-owned `ScriptHost`:
@@ -81,6 +106,8 @@ Pinned ABI contracts (`tests/Contracts.cpp`):
 - `sizeof(AnyView) == 16`, `sizeof(AnyMutView) == 16` (trivially copyable, zero copy).
 - `sizeof(TypeId) == 8` (always XXH64 of explicit canonical name, never `typeid(T).name()`).
 - `sizeof(ModuleId) == 8`, `sizeof(FieldId) == 4`, `sizeof(MethodId) == 8`, `sizeof(SignalId) == 8`.
+- Field access without copy: every field not reached through a virtual base has a byte offset (`FieldMeta::offset`, standard-layout or not). `FieldMeta::view` / `TypeRegistry::fieldView(instance, "place.x")` return typed views (0 allocations, whatever the field size); `getFieldPath` / `setFieldPath` read and write through dotted paths.
+- `cysokl::String` fields are text in `Variant` (like `std::string`); `cysokl::Vector<T>` fields are named `cysokl.Vector<T>` and expose `FieldMeta::sequence` (`SequenceOps`: count, typed element views, resize).
 - Measured hot-path latencies: `FieldMeta::get/set` 4.9–12.3 ns/op, `MethodMeta::invoke` 35.5 ns/op, `Signal::emit` 19–20 ns/op — all verified **0 heap allocations**.
 
 ---

@@ -39,6 +39,49 @@ option(CYSIGYR_SANITIZE_ADDRESS "Build with AddressSanitizer (+ UBSan where supp
 option(CYSIGYR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for CySigyr targets" OFF)
 option(CYSIGYR_INSTALL "Generate install and find_package(CySigyr) export rules" ${PROJECT_IS_TOP_LEVEL})
 
+# Module identifier of the CYSIGYR_REFLECT declarations compiled by CySigyr's own targets (tests, examples).
+# Consumers set the CYSIGYR_CURRENT_MODULE_NAME definition per module themselves (docs/BuildManifest.md).
+set(CYSIGYR_CURRENT_MODULE_NAME "" CACHE STRING "Default module name of CYSIGYR_REFLECT declarations in CySigyr's own targets (empty: cysigyr.default)")
+
+# ---------------------------------------------------------------------------
+# Cyngine build conditions (docs/BuildManifest.md). The engine compiles CySigyr's sources itself; these
+# options reproduce its compiler options and its four build tiers in a standalone build.
+# ---------------------------------------------------------------------------
+option(CYSIGYR_CYNGINE_STRICT "Compile CySigyr targets with the warning, floating-point and C runtime options of Cyngine (Clang only)" OFF)
+set(CYSIGYR_CYNGINE_TIER "" CACHE STRING "Reproduce a Cyngine build tier: empty, Debug, Development, Test or Shipping (implies CYSIGYR_CYNGINE_STRICT)")
+set_property(CACHE CYSIGYR_CYNGINE_TIER PROPERTY STRINGS "" Debug Development Test Shipping)
+if(NOT CYSIGYR_CYNGINE_TIER STREQUAL "")
+    if(NOT CYSIGYR_CYNGINE_TIER MATCHES "^(Debug|Development|Test|Shipping)$")
+        message(FATAL_ERROR "CYSIGYR_CYNGINE_TIER must be empty, Debug, Development, Test or Shipping (got '${CYSIGYR_CYNGINE_TIER}')")
+    endif()
+    if(NOT PROJECT_IS_TOP_LEVEL)
+        message(FATAL_ERROR "CYSIGYR_CYNGINE_TIER is for a standalone CySigyr build only")
+    endif()
+    set(CYSIGYR_CYNGINE_STRICT ON)
+    # The tier alone decides optimisation and NDEBUG, whatever CMAKE_BUILD_TYPE says.
+    foreach(_cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        set(CMAKE_CXX_FLAGS_${_cfg} "")
+        set(CMAKE_C_FLAGS_${_cfg} "")
+        set(CMAKE_EXE_LINKER_FLAGS_${_cfg} "")
+        set(CMAKE_SHARED_LINKER_FLAGS_${_cfg} "")
+    endforeach()
+endif()
+if(CYSIGYR_CYNGINE_STRICT AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "CYSIGYR_CYNGINE_STRICT needs Clang (clang-cl on Windows), as Cyngine does (found ${CMAKE_CXX_COMPILER_ID})")
+endif()
+
+# CYSIGYR_REFLECT uses __COUNTER__, which Clang 23 reports under -Wpedantic as a C2y extension
+# (-Wc2y-extensions, an error with -Werror). __LINE__ is no substitute: two declarations on one line would
+# collide. Test the positive form: Clang warns about an unknown -Wno-... only when another diagnostic fires.
+set(CYSIGYR_COUNTER_WARNING_OFF "")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-Wc2y-extensions CYSIGYR_HAS_WC2Y_EXTENSIONS)
+    if(CYSIGYR_HAS_WC2Y_EXTENSIONS)
+        set(CYSIGYR_COUNTER_WARNING_OFF -Wno-c2y-extensions)
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Dependencies: CySokl::CySokl only (zero external third-party dependencies, zero network fetch)
 # ---------------------------------------------------------------------------
@@ -123,9 +166,18 @@ function(cysigyr_apply_compiler_flags target)
 
     if(MSVC)
         target_compile_options(${target} PRIVATE
-            /W4 /permissive- /Zc:inline /utf-8 /fp:precise
+            /W4 /permissive- /Zc:inline /utf-8
             /wd4324
         )
+        if(CYSIGYR_CYNGINE_STRICT)
+            # Clang 23 rejects /fp:precise next to -ffp-contract=off (-Woverriding-option).
+            target_compile_options(${target} PRIVATE /WX /Zi /clang:-ffp-contract=off /clang:-fno-fast-math)
+            target_compile_definitions(${target} PRIVATE _ITERATOR_DEBUG_LEVEL=0)
+            set_target_properties(${target} PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+            target_link_options(${target} PRIVATE /DEBUG)
+        else()
+            target_compile_options(${target} PRIVATE /fp:precise)
+        endif()
         if(NOT ARG_C_TARGET)
             target_compile_options(${target} PRIVATE /Zc:__cplusplus /EHsc)
         endif()
@@ -145,6 +197,48 @@ function(cysigyr_apply_compiler_flags target)
         if(CYSIGYR_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE -Werror)
         endif()
+        if(CYSIGYR_CYNGINE_STRICT)
+            target_compile_options(${target} PRIVATE -Werror -g -fno-omit-frame-pointer -ffp-contract=off)
+            target_link_options(${target} PRIVATE -fuse-ld=lld)
+            # Cyngine links libstdc++ into the executable. Not when a C++ shared library (CySigyr itself) shares
+            # the process: one copy of libstdc++ only.
+            get_target_property(_type ${target} TYPE)
+            if(_type STREQUAL "EXECUTABLE" AND NOT CYSIGYR_BUILD_SHARED AND NOT CYSIGYR_SANITIZE_ADDRESS)
+                target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+            endif()
+        endif()
+    endif()
+    if(CYSIGYR_COUNTER_WARNING_OFF AND NOT ARG_C_TARGET)
+        target_compile_options(${target} PRIVATE ${CYSIGYR_COUNTER_WARNING_OFF})
+    endif()
+    if(NOT CYSIGYR_CURRENT_MODULE_NAME STREQUAL "" AND NOT ARG_C_TARGET)
+        target_compile_definitions(${target} PRIVATE "CYSIGYR_CURRENT_MODULE_NAME=\"${CYSIGYR_CURRENT_MODULE_NAME}\"")
+    endif()
+    cysigyr_apply_cyngine_tier(${target})
+endfunction()
+
+# cysigyr_apply_cyngine_tier(<target>): optimisation and definitions of a Cyngine build tier.
+function(cysigyr_apply_cyngine_tier target)
+    if(CYSIGYR_CYNGINE_TIER STREQUAL "")
+        return()
+    endif()
+    string(TOUPPER "${CYSIGYR_CYNGINE_TIER}" _tier)
+    target_compile_definitions(${target} PRIVATE CYNGINE_BUILD_${_tier}=1)
+    if(CYSIGYR_CYNGINE_TIER MATCHES "^(Debug|Development)$")
+        target_compile_definitions(${target} PRIVATE CYNGINE_ASSERTS=1)
+    else()
+        target_compile_definitions(${target} PRIVATE CYNGINE_ASSERTS=0 NDEBUG)
+    endif()
+    if(CYSIGYR_CYNGINE_TIER STREQUAL "Debug")
+        target_compile_options(${target} PRIVATE $<IF:$<BOOL:${MSVC}>,/Od,-O0>)
+    elseif(CYSIGYR_CYNGINE_TIER STREQUAL "Shipping")
+        # ThinLTO: the archiver must be llvm-lib / llvm-ar (the Cyngine toolchain file sets them).
+        target_compile_options(${target} PRIVATE $<IF:$<BOOL:${MSVC}>,/clang:-O3,-O3> -flto=thin)
+        if(NOT MSVC)
+            target_link_options(${target} PRIVATE -flto=thin)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE $<IF:$<BOOL:${MSVC}>,/O2,-O2>)
     endif()
 endfunction()
 
@@ -318,8 +412,8 @@ if(CYSIGYR_BUILD_TESTS)
         endif()
     endfunction()
 
-    function(cysigyr_add_test name source)
-        add_executable(${name} ${source})
+    function(cysigyr_add_test name)
+        add_executable(${name} ${ARGN})
         cysigyr_apply_compiler_flags(${name})
         target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
         target_link_libraries(${name} PRIVATE CySigyr::CySigyr)
@@ -339,6 +433,18 @@ if(CYSIGYR_BUILD_TESTS)
         cysigyr_add_test(cysigyr_contracts tests/Contracts.cpp)
         cysigyr_add_test(cysigyr_reflection_regression tests/ReflectionRegression.cpp)
         cysigyr_add_test(cysigyr_hot_reload_regression tests/HotReloadModuleRegression.cpp)
+        cysigyr_add_test(cysigyr_field_offset_regression tests/FieldOffsetRegression.cpp)
+        # Static declarations: nothing allocated before main, registry destroyed / recreated, module removed / re-added.
+        cysigyr_add_test(cysigyr_static_declaration_regression tests/StaticDeclarationRegression.cpp)
+        # The same sources linked in two orders must register the same way (sorted by name, then module id).
+        cysigyr_add_test(cysigyr_static_order_ab
+            tests/static_order/OrderAlpha.cpp tests/static_order/OrderBeta.cpp tests/static_order/OrderMain.cpp)
+        cysigyr_add_test(cysigyr_static_order_ba
+            tests/static_order/OrderMain.cpp tests/static_order/OrderBeta.cpp tests/static_order/OrderAlpha.cpp)
+        # CYSIGYR_CURRENT_MODULE_NAME: the module of a translation unit's CYSIGYR_REFLECT declarations.
+        cysigyr_add_test(cysigyr_module_name_regression tests/ModuleNameRegression.cpp)
+        target_compile_definitions(cysigyr_module_name_regression PRIVATE
+            "CYSIGYR_CURRENT_MODULE_NAME=\"tests.named_module\"")
 
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             cysigyr_add_test(cysigyr_script_contract_regression tests/ScriptContractRegression.cpp)

@@ -158,4 +158,48 @@ CYSIGYR_TEST(PureC11CAbiSuite) {
     CYSIGYR_CHECK(rc == 0);
 }
 
-int main() { return cysigyr::test::runAll("CySigyr.SchemaAndCAbiRegression"); }
+// The C ABI goes through the installed registry only: no hidden registry behind cysigyr_global_registry().
+CYSIGYR_TEST(CAbiGlobalRegistryLifecycle) {
+    TypeRegistry* const installed = TypeRegistry::installedGlobal();
+    CYSIGYR_REQUIRE(installed != nullptr);
+    CYSIGYR_CHECK(cysigyr_global_registry() == reinterpret_cast<cysigyr_registry_t*>(installed));
+
+    cysigyr_install_global_registry(nullptr);
+    CYSIGYR_CHECK(cysigyr_global_registry() == nullptr);
+
+    cysigyr_registry_t* own = cysigyr_registry_create();
+    CYSIGYR_REQUIRE(own != nullptr);
+    cysigyr_install_global_registry(own);
+    CYSIGYR_CHECK(cysigyr_global_registry() == own);
+    // Every declaration is already held by the registry main() installed: nothing left to take.
+    CYSIGYR_CHECK(cysigyr_registry_register_static_declarations(own) == 0);
+    CYSIGYR_CHECK(cysigyr_registry_type_count(own) == 0);
+    cysigyr_registry_destroy(own); // also uninstalls it
+    CYSIGYR_CHECK(cysigyr_global_registry() == nullptr);
+
+    TypeRegistry::installGlobal(installed);
+    CYSIGYR_CHECK(cysigyr_registry_find_type_by_name(cysigyr_global_registry(), "cabi.Health") != nullptr);
+}
+
+// Per-thread buffers can be released (the host does it when it stops): a pending two-step schema export is simply
+// recomputed afterwards.
+CYSIGYR_TEST(CAbiThreadBuffersRelease) {
+    const cysigyr_registry_t* reg = cysigyr_global_registry();
+    size_t required = 0;
+    CYSIGYR_CHECK(cysigyr_export_schema_json(reg, nullptr, 0, &required) == CYSIGYR_ERR_BUFFER_TOO_SMALL);
+    CYSIGYR_REQUIRE(required > 1);
+    cysigyr_release_thread_buffers();
+    cysigyr_release_thread_buffers(); // twice: harmless
+    std::string buffer(required, ' ');
+    size_t again = 0;
+    CYSIGYR_CHECK(cysigyr_export_schema_json(reg, buffer.data(), buffer.size(), &again) == CYSIGYR_OK);
+    CYSIGYR_CHECK(again == required);
+    CYSIGYR_CHECK(buffer.rfind("{", 0) == 0);
+}
+
+int main() {
+    // The host owns the global registry: installed here, with every CYSIGYR_REFLECT declaration registered,
+    // and destroyed (nothing left allocated) when main returns.
+    const cysigyr::GlobalRegistryScope registry;
+    return cysigyr::test::runAll("CySigyr.SchemaAndCAbiRegression");
+}

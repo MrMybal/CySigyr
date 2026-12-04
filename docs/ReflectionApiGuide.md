@@ -68,3 +68,40 @@ scope.reflect<MyType>("plugin.MyType", [](auto& type) {
 ```
 
 Alternatively, define `-DCYSIGYR_CURRENT_MODULE_NAME="MyPlugin"` on a plugin target so all `CYSIGYR_REFLECT` macros in that plugin automatically tag their types with that `ModuleId`.
+
+## The global registry and static declarations
+
+The program owns the global registry. `CYSIGYR_REFLECT` declarations fill nothing before `main`: they wait in a
+list until a registry asks for them.
+
+```cpp
+int main() {
+    cysigyr::GlobalRegistryScope scope; // installs a registry and registers every CYSIGYR_REFLECT
+    auto& registry = cysigyr::TypeRegistry::global();
+    // ...
+}                                       // everything is released here
+```
+
+Without the scope: make a `TypeRegistry`, call `TypeRegistry::installGlobal(&registry)` and
+`registry.registerStaticDeclarations()`. Declarations are applied sorted by canonical name then module id, so the
+result never depends on the link order; a name declared by two modules keeps the lower module id and the other
+is listed by `staticRegistrationFailures()`. After `unregisterModule`, `unregisterType` or `clear`, another
+`registerStaticDeclarations()` brings the declarations back.
+
+## Field views and paths
+
+Every field that is not reached through a virtual base has a byte offset, whatever the type's layout (bases with
+fields, a vtable, `std::string` members). Read and write without copying:
+
+```cpp
+auto place = registry.fieldView(cysigyr::AnyView::from(creature), "place");      // Result<AnyView>
+auto x = registry.fieldView(cysigyr::AnyMutView::from(creature), "place.x");     // Result<AnyMutView>
+registry.setFieldPath(cysigyr::AnyMutView::from(creature), "place.y", cysigyr::Variant(2.0));
+```
+
+A field behind a virtual base has no offset: `fieldView` fails with `NotSupported`, `getField` / `setField` still
+work. A `const` member gives no mutable view (`PermissionDenied`).
+
+`cysokl::String` fields are text in `Variant`, like `std::string`. `cysokl::Vector<T>` fields are named
+`cysokl.Vector<T>` (e.g. `cysokl.Vector<f32>`) and expose `FieldMeta::sequence`: `count`, `at(view, i)` (typed
+element view) and `resize`.

@@ -3,6 +3,16 @@
 include(CMakeFindDependencyMacro)
 find_dependency(CySokl CONFIG)
 
+# The optional integrations CySigyr was built with: CySigyr::Headers links them.
+set(CYSIGYR_WITH_CYSKALYR @CYSIGYR_WITH_CYSKALYR@)
+set(CYSIGYR_WITH_CYKIVE @CYSIGYR_WITH_CYKIVE@)
+if(CYSIGYR_WITH_CYSKALYR)
+    find_dependency(CySkalyr CONFIG)
+endif()
+if(CYSIGYR_WITH_CYKIVE)
+    find_dependency(CyKive CONFIG)
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/CySigyrTargets.cmake")
 
 check_required_components(CySigyr)

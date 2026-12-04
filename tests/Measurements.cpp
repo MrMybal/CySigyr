@@ -138,6 +138,7 @@ int main() {
     cysokl::setAllocatorHooks(&hooks);
 
     using namespace cysigyr;
+    GlobalRegistryScope registry;
     TypeRegistry& reg = TypeRegistry::global();
     const TypeMeta* meta = reg.findType<BenchComponent>();
     if (meta == nullptr) {
@@ -251,6 +252,11 @@ int main() {
     allZeroAlloc &= runBench("Registry::invoke (2 bases up, id)", kIters, [&]() {
         auto r = reg.invokeConst(leafConst, baseValueId);
         sink = sink + static_cast<f64>(r.value().tryGet<i32>().value_or(0));
+    });
+    allZeroAlloc &= runBench("Registry::fieldView (2 bases up, name)", kIters, [&]() {
+        auto r = reg.fieldView(leafConst, "b5");
+        const i32* value = r.ok() ? r.value().tryAs<i32>() : nullptr;
+        sink = sink + static_cast<f64>(value != nullptr ? *value : 0);
     });
     allZeroAlloc &= runBench("Registry::castToBase (2 levels)", kIters, [&]() {
         const AnyView baseView = reg.castToBase(leafConst, TypeId::of<BenchBase>());

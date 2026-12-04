@@ -4,7 +4,43 @@ Current library version: **0.1.0**, **in development**. The source tree also inc
 
 ## Unreleased
 
-Fixes and optimizations to reflection, schema export and scripting lifecycle.
+Fixes and optimizations to reflection, schema export and scripting lifecycle; Cyngine handoff (fiche 4):
+validated against the latest commits of CySokl, CySkalyr and CyKive, Clang 23.1.7, four build tiers.
+
+Cyngine handoff (2026-12-04):
+
+- **Breaking — host-owned global registry.** The library no longer creates a registry on first use.
+  `TypeRegistry::installGlobal(registry)` installs one (a registry uninstalls itself when destroyed),
+  `TypeRegistry::global()` panics when none is installed, `installedGlobal()` returns it or null.
+  `GlobalRegistryScope` (make one at the top of `main`) owns, installs and fills one for programs without a host.
+- **Breaking — static declarations fill nothing before `main`.** `CYSIGYR_REFLECT` / `CYSIGYR_REFLECT_ENUM` link a
+  `detail::StaticDeclaration` into a list without allocating. `registerStaticDeclarations()` applies them sorted by
+  canonical name then module id (link-order independent; a duplicate name keeps the lower module id). A declaration
+  made while a global registry is installed (module loaded at run time) registers at once and leaves on destruction.
+  `unregisterModule`, `unregisterType` and `clear` make the declarations registrable again (a recreated registry or
+  a re-added module gets its types back); `clear` also empties `staticRegistrationFailures()`. The registrars expose
+  `registeredIn` / `refusedBy` instead of `registered`.
+- Added: C ABI `cysigyr_registry_create`, `cysigyr_registry_destroy`, `cysigyr_install_global_registry`,
+  `cysigyr_registry_register_static_declarations`, `cysigyr_release_thread_buffers`; `cysigyr_global_registry()`
+  returns NULL while no registry is installed.
+- Fixed: field offsets are recorded for every field not reached through a virtual base (types with a base holding
+  fields, a vtable or a `std::string` member had none).
+- Added: zero-copy field views and dotted paths — `FieldMeta::view`, `TypeRegistry::fieldView` (`"place.x"`),
+  `getFieldPath`, `setFieldPath`; `FieldMeta::isConstMember`.
+- Added: `cysokl::String` fields read and written as text (Variant string kinds, canonical name `cysokl.String`);
+  `cysokl::Vector<T>` canonical names (`cysokl.Vector<f32>`) and element access through `FieldMeta::sequence`
+  (`SequenceOps`).
+- Added: CMake `CYSIGYR_CYNGINE_STRICT`, `CYSIGYR_CYNGINE_TIER`, `CYSIGYR_CURRENT_MODULE_NAME`; `-Wno-c2y-extensions`
+  for Clang 23 (`__COUNTER__` under `-Wpedantic`).
+- Added: `scripts/deps.py` (latest dependency commits, no pinned version), `scripts/validate_cyngine.py` (four tiers,
+  Windows and WSL, unity check), `docs/BuildManifest.md`; `validate.py` rebuilds the dependencies and turns
+  `CYSIGYR_WITH_CYSKALYR` / `CYSIGYR_WITH_CYKIVE` on.
+- Tests: `cysigyr_field_offset_regression`, `cysigyr_static_declaration_regression`, `cysigyr_static_order_ab` /
+  `_ba`, `cysigyr_module_name_regression`; every test `main` installs a registry.
+- Validated against CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2`, CySkalyr
+  `b4f0ab17dd084d68ef076300d04953c19e4a944f`, CyKive `027eb99b39337570a0b7fad6d93e4e948e4e924e`.
+
+Audit (2026-12-03):
 
 - Added: complete English/French offline manual generated with CyDoc 0.2.0 and installed with the CMake package.
 - Updated: bilingual README, translated version notes, portable CySokl discovery (`--cysokl-prefix` / `CYSOKL_PREFIX`) and Windows presets.
@@ -41,6 +77,6 @@ Initial release of CySigyr — standalone C++20 unified reflection & multi-runti
 ## Known limitations
 
 - Language engines and generated language bindings are external plugins/tools.
-- Reflected virtual inheritance is unsupported. Runtime consumers must use consistent metadata ABI flags.
+- Reflected virtual inheritance is unsupported (a field reached through a virtual base has no direct offset and keeps the copy path). Runtime consumers must use consistent metadata ABI flags.
 - Linux, macOS and Android presets require validation on their respective targets.
 - No separately maintained list of open bug tickets is included here. Consult the [issue tracker](https://github.com/MrMybal/CySigyr/issues) and [manual](Documentation/Documentation.html#/en/troubleshooting/limitations).

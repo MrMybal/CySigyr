@@ -33,10 +33,36 @@
 
 namespace cysigyr {
 
+class TypeRegistry;
+
 namespace detail {
 /// Per-type flattened member index (own + inherited fields/methods/signals with their base offsets),
 /// built lazily on first lookup and dropped whenever the set of registered types changes.
 struct FlatMemberIndex;
+
+/// One CYSIGYR_REFLECT / CYSIGYR_REFLECT_ENUM declaration. The static object the macro makes is a link of a
+/// process-wide list: making it allocates nothing and touches no registry, so it is harmless before main() and
+/// leaves nothing behind after it. The description itself is built when a registry asks for it
+/// (TypeRegistry::registerStaticDeclarations), or at once when a global registry is already installed (a module
+/// loaded while the host runs).
+struct StaticDeclaration {
+    using ApplyFn = cysokl::Status (*)(StaticDeclaration& self, TypeRegistry& registry);
+
+    ApplyFn apply = nullptr;        ///< Builds the description and registers it in `registry`.
+    std::string_view canonicalName; ///< Static storage: the literal given to the macro.
+    ModuleId moduleId{};
+    TypeId typeId{};
+    bool isEnum = false;
+    TypeRegistry* registeredIn = nullptr; ///< The registry that holds the description, if one does.
+    TypeRegistry* refusedBy = nullptr;    ///< The registry that refused it (the failure is recorded there).
+    StaticDeclaration* next = nullptr;
+    StaticDeclaration* previous = nullptr;
+};
+
+/// Adds the declaration to the list and, when a global registry is installed, registers it there.
+CYSIGYR_API void linkStaticDeclaration(StaticDeclaration& declaration) noexcept;
+/// Takes the description out of the registry that holds it, and the declaration out of the list.
+CYSIGYR_API void unlinkStaticDeclaration(StaticDeclaration& declaration) noexcept;
 } // namespace detail
 
 /// Listener notified when metadata is removed from a TypeRegistry (used by ScriptHost to invalidate caches).
@@ -93,15 +119,40 @@ struct SignalLookupResult {
 class TypeRegistry {
 public:
     TypeRegistry() = default;
-    ~TypeRegistry() = default;
+    /// Uninstalls itself if it is the global registry, and lets go of the static declarations it holds or
+    /// refused (they become registrable again in the next registry).
+    CYSIGYR_API ~TypeRegistry();
 
     CY_NON_COPYABLE_NON_MOVABLE(TypeRegistry);
 
-    /// Single process-wide TypeRegistry (shared across DLLs when built with CYSIGYR_BUILD_SHARED=ON).
+    // --- Process-wide (global) registry --------------------------------------------------------------
+    /// The installed process-wide registry (shared across DLLs when built with CYSIGYR_BUILD_SHARED=ON).
+    /// The library never creates one: the host makes a registry, installs it (installGlobal or
+    /// GlobalRegistryScope) and destroys it when it stops, so nothing is allocated before main() and nothing is
+    /// left after it. Calling this while none is installed is a programming error: it panics (CY_PANIC).
     [[nodiscard]] CYSIGYR_API static TypeRegistry& global() noexcept;
 
-    /// Returns true while global() has not been torn down at process exit.
+    /// The installed registry, or nullptr when none is.
+    [[nodiscard]] CYSIGYR_API static TypeRegistry* installedGlobal() noexcept;
+
+    /// True while a global registry is installed.
     [[nodiscard]] CYSIGYR_API static bool isGlobalAlive() noexcept;
+
+    /// Makes `registry` the one global() returns; nullptr uninstalls. A registry also uninstalls itself when it
+    /// is destroyed. Not while other threads use global().
+    CYSIGYR_API static void installGlobal(TypeRegistry* registry) noexcept;
+
+    // --- Static declarations (CYSIGYR_REFLECT / CYSIGYR_REFLECT_ENUM) --------------------------------
+    /// Registers here every static declaration of the process that no registry holds yet (and that this
+    /// registry has not refused), sorted by canonical name then module id: the result never depends on the
+    /// static-initialization (link) order. Returns how many were registered; refusals (e.g. one name declared by
+    /// two modules: the lower module id wins) are listed by staticRegistrationFailures(). A declaration
+    /// constructed while a global registry is installed (module loaded at run time) registers there at once.
+    /// Not concurrently with the unloading of a module that holds declarations.
+    CYSIGYR_API usize registerStaticDeclarations();
+
+    /// How many static declarations the process has, registered or not.
+    [[nodiscard]] CYSIGYR_API static usize staticDeclarationCount() noexcept;
 
     // --- Registration & Hot-Reload lifecycle ---------------------------------------------------
     [[nodiscard]] CYSIGYR_API cysokl::Status registerType(TypeMeta meta);
@@ -117,17 +168,19 @@ public:
     CYSIGYR_API bool unregisterEnum(TypeId id, ModuleId ownerModule);
 
     /// Atomically removes every TypeMeta and EnumMeta owned by `moduleId` and notifies listeners.
-    /// Returns total number of types + enums removed.
+    /// Returns total number of types + enums removed. The static declarations whose descriptions were removed
+    /// (or refused because of them) become registrable again (registerStaticDeclarations).
     CYSIGYR_API usize unregisterModule(ModuleId moduleId);
 
     CYSIGYR_API void addModuleListener(IModuleLifecycleListener* listener);
     CYSIGYR_API void removeModuleListener(IModuleLifecycleListener* listener);
 
-    /// Removes everything and notifies listeners once per affected module.
+    /// Removes everything (staticRegistrationFailures included) and notifies listeners once per affected module.
+    /// Every static declaration becomes registrable again.
     CYSIGYR_API void clear();
 
     /// Failed CYSIGYR_REFLECT / CYSIGYR_REFLECT_ENUM static registrations ("name: reason"), e.g. a duplicate
-    /// canonical name registered by two modules. Static registration runs before main() and cannot report errors.
+    /// canonical name registered by two modules (registerStaticDeclarations returns a count, not errors).
     [[nodiscard]] CYSIGYR_API std::vector<std::string> staticRegistrationFailures() const;
     CYSIGYR_API void recordStaticRegistrationFailure(std::string_view canonicalName, const cysokl::Status& status);
 
@@ -187,6 +240,23 @@ public:
     [[nodiscard]] CYSIGYR_API cysokl::Status setField(AnyMutView instance, FieldId fieldId,
                                                       const Variant& value) const noexcept;
 
+    // --- Zero-copy field views and dotted paths ("place.x") --------------------------------------
+    /// Typed view of the field named by `path` inside `instance` ("hp", "place.x", inherited fields included):
+    /// no copy, no allocation. Every segment must have a direct offset; one reached through a virtual base
+    /// fails with NotSupported. Empty segments fail with InvalidArgument, unknown names with NotFound.
+    [[nodiscard]] CYSIGYR_API cysokl::Result<AnyView> fieldView(AnyView instance,
+                                                                std::string_view path) const noexcept;
+    /// Mutable counterpart: additionally fails with PermissionDenied when a segment is a `const` member.
+    [[nodiscard]] CYSIGYR_API cysokl::Result<AnyMutView> fieldView(AnyMutView instance,
+                                                                   std::string_view path) const noexcept;
+
+    /// getField / setField through a dotted path: every segment but the last is entered through its offset,
+    /// the last one is read / written by its getter / setter (so it may sit behind a virtual base).
+    [[nodiscard]] CYSIGYR_API cysokl::Result<Variant> getFieldPath(AnyView instance,
+                                                                   std::string_view path) const noexcept;
+    [[nodiscard]] CYSIGYR_API cysokl::Status setFieldPath(AnyMutView instance, std::string_view path,
+                                                          const Variant& value) const noexcept;
+
     // --- Method & signal dispatch (inheritance-aware, stripped if SCRIPT_BINDINGS=0) -----------
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
     [[nodiscard]] CYSIGYR_API MethodLookupResult findMethodRecursive(TypeId typeId,
@@ -235,6 +305,38 @@ private:
     std::unordered_map<TypeId, std::shared_ptr<const EnumMeta>> enums_;
     std::vector<IModuleLifecycleListener*> listeners_;
     std::vector<std::string> staticRegistrationFailures_;
+};
+
+/// Library convenience for a program without a host of its own (tools, tests, examples): owns a TypeRegistry,
+/// installs it as TypeRegistry::global() and registers the static declarations, for the scope's lifetime. Make
+/// one at the top of main(); everything it holds is released when it goes out of scope (on destruction the
+/// previously installed registry, if any, is installed again).
+class GlobalRegistryScope {
+public:
+    enum class Declarations : u8 { Register, Skip };
+
+    explicit GlobalRegistryScope(Declarations declarations = Declarations::Register)
+        : previous_(TypeRegistry::installedGlobal()) {
+        TypeRegistry::installGlobal(&registry_);
+        if (declarations == Declarations::Register) {
+            static_cast<void>(registry_.registerStaticDeclarations());
+        }
+    }
+
+    ~GlobalRegistryScope() {
+        if (TypeRegistry::installedGlobal() == &registry_) {
+            TypeRegistry::installGlobal(previous_);
+        }
+    }
+
+    CY_NON_COPYABLE_NON_MOVABLE(GlobalRegistryScope);
+
+    [[nodiscard]] TypeRegistry& registry() noexcept { return registry_; }
+    [[nodiscard]] const TypeRegistry& registry() const noexcept { return registry_; }
+
+private:
+    TypeRegistry* previous_ = nullptr;
+    TypeRegistry registry_;
 };
 
 } // namespace cysigyr

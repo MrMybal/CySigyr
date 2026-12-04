@@ -27,7 +27,7 @@ CySigyr embeds **zero** scripting languages. Instead, `CySigyr::ScriptContract` 
 
 ```cpp
 cysigyr::ScriptHost host;
-host.initialize(cysigyr::TypeRegistry::global());
+host.initialize(cysigyr::TypeRegistry::global()); // the registry the host installed (installGlobal / GlobalRegistryScope)
 host.registerRuntime(createLuauRuntime());
 host.registerRuntime(createNodalRuntime());
 

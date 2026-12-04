@@ -336,6 +336,8 @@ public:
             return Variant(value);
         } else if constexpr (std::is_same_v<Bare, std::string>) {
             return fromOwnedString(value);
+        } else if constexpr (std::is_same_v<Bare, cysokl::String>) {
+            return fromOwnedString(value.view()); // text, like std::string
         } else if constexpr (std::is_same_v<Bare, const char*>) {
             return Variant(value);
         } else if constexpr (detail::kIsNonFixedInteger<Bare>) {
@@ -462,6 +464,11 @@ public:
         } else if constexpr (std::is_same_v<Bare, std::string>) {
             if (auto sv = asStringView()) {
                 return std::string(*sv);
+            }
+            return std::nullopt;
+        } else if constexpr (std::is_same_v<Bare, cysokl::String>) {
+            if (auto sv = asStringView()) {
+                return cysokl::String(*sv);
             }
             return std::nullopt;
         } else if constexpr (std::is_same_v<Bare, TypedPtrValue>) {

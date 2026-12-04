@@ -50,10 +50,10 @@ Install the library with the commands below, then consume it with `find_package(
 ```sh
 git clone https://github.com/MrMybal/CySigyr.git
 cd CySigyr
-python scripts/build.py --config Release --cysokl-prefix ../CySokl/build/install --install-prefix build/install
+python scripts/build.py --config Release --deps --install-prefix build/install
 ```
 
-The helper configures, builds, runs the enabled tests and installs the package. It finds Visual Studio on Windows. Set `--cysokl-prefix` to your installation; the default is the sibling `CySokl/build/install`, overridable with `CYSOKL_PREFIX`.
+The helper configures, builds, runs the enabled tests and installs the package. It finds Visual Studio on Windows. `--deps` first builds CySokl, CySkalyr and CyKive from the latest commit of their sibling checkouts (`scripts/deps.py`; no version is pinned) into `build/deps`, which is then the default prefix. To use another installation, pass `--cysokl-prefix` or set `CYSOKL_PREFIX`. `python scripts/validate_cyngine.py [--wsl]` builds and tests under Cyngine's conditions (Clang 23, four build tiers); see [docs/BuildManifest.md](docs/BuildManifest.md).
 
 ```cmake
 find_package(CySigyr 0.1 CONFIG REQUIRED)
@@ -67,6 +67,8 @@ target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 | `CySigyr::ScriptContract` | External runtime and debugger contracts, plus `ScriptHost` |
 | `CySigyr::CAbi` | Pure C interface |
 | `CySigyr::CySigyr` | Umbrella target, reduced to Headers when reflection is disabled |
+
+The program owns the global registry: nothing is registered before `main`, and nothing stays allocated after the registry is destroyed. Install one at the top of `main` (`cysigyr::GlobalRegistryScope registry;`), or make a `TypeRegistry`, pass it to `TypeRegistry::installGlobal` and call `registerStaticDeclarations()`.
 
 Use `--shared` for shared libraries. For plugins sharing the global registry across DLLs, build and link the same shared CySigyr libraries throughout the process. See the [integration guide](Documentation/Documentation.html#/en/architecture/linking) and [build profiles](Documentation/Documentation.html#/en/profiles).
 

@@ -5,7 +5,9 @@
 `include/cysigyr/c_api/cysigyr_c.h` is a pure C header (`<stdbool.h>`, `<stddef.h>`, `<stdint.h>` only) suitable for direct P/Invoke (C#), `bindgen` (Rust), `@cImport` (Zig), `ctypes`/`cffi` (Python), or WASM host bridges.
 
 Key entry points:
-- `cysigyr_global_registry()`, `cysigyr_type_id_from_name()`, `cysigyr_module_id_from_name()`
+- `cysigyr_registry_create()`, `cysigyr_install_global_registry()`, `cysigyr_registry_register_static_declarations()`, `cysigyr_registry_destroy()` (the host owns the registry; destroying it also uninstalls it)
+- `cysigyr_global_registry()` (NULL while no registry is installed), `cysigyr_type_id_from_name()`, `cysigyr_module_id_from_name()`
+- `cysigyr_release_thread_buffers()` (frees the calling thread's string and schema buffers; call it before the host stops)
 - `cysigyr_registry_find_type()`, `cysigyr_registry_find_type_by_name()`, `cysigyr_registry_is_derived_from()`, `cysigyr_registry_unregister_module()`
 - `cysigyr_type_create_instance()`, `cysigyr_type_destroy_instance()`
 - `cysigyr_get_field()`, `cysigyr_set_field()`

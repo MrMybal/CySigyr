@@ -136,10 +136,21 @@ typedef void (*cysigyr_signal_callback_t)(void* user_data, const cysigyr_variant
 
 /* --- Version & Stable XXH64 Identifiers ----------------------------------------------------- */
 CYSIGYR_C_EXPORT const char* cysigyr_version_string(void) CYSIGYR_C_NOEXCEPT;
+/* Frees the calling thread's buffers (last returned string, pending schema JSON): call it when the thread is
+ * done with the C ABI, e.g. when the host stops, so that nothing stays allocated. Strings returned earlier on
+ * this thread become invalid. Calling it again, or with nothing held, is harmless. */
+CYSIGYR_C_EXPORT void cysigyr_release_thread_buffers(void) CYSIGYR_C_NOEXCEPT;
 CYSIGYR_C_EXPORT cysigyr_type_id_t cysigyr_type_id_from_name(const char* canonical_name) CYSIGYR_C_NOEXCEPT;
 CYSIGYR_C_EXPORT cysigyr_module_id_t cysigyr_module_id_from_name(const char* module_name) CYSIGYR_C_NOEXCEPT;
 
 /* --- Registry Lookup & Hot-Reload Lifecycle ------------------------------------------------- */
+/* The library never owns a registry: the host creates one, installs it as the global registry, registers the
+ * static CYSIGYR_REFLECT declarations into it, and destroys it when it stops (destroying it also uninstalls it).
+ * cysigyr_global_registry() returns NULL while none is installed. */
+CYSIGYR_C_EXPORT cysigyr_registry_t* cysigyr_registry_create(void) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT void cysigyr_registry_destroy(cysigyr_registry_t* reg) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT void cysigyr_install_global_registry(cysigyr_registry_t* reg) CYSIGYR_C_NOEXCEPT;
+CYSIGYR_C_EXPORT size_t cysigyr_registry_register_static_declarations(cysigyr_registry_t* reg) CYSIGYR_C_NOEXCEPT;
 CYSIGYR_C_EXPORT cysigyr_registry_t* cysigyr_global_registry(void) CYSIGYR_C_NOEXCEPT;
 CYSIGYR_C_EXPORT size_t cysigyr_registry_type_count(const cysigyr_registry_t* reg) CYSIGYR_C_NOEXCEPT;
 CYSIGYR_C_EXPORT size_t cysigyr_registry_enum_count(const cysigyr_registry_t* reg) CYSIGYR_C_NOEXCEPT;

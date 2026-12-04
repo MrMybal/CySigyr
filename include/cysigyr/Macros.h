@@ -199,7 +199,7 @@ struct NullEnumBuilder {
                       ::cysigyr::TypeNameTrait<Type>::name == ::std::string_view{CanonicalName},   \
                   "CySigyr: CYSIGYR_REFLECT canonical name disagrees with CYSIGYR_DECLARE_TYPE_NAME"); \
     static void CY_CONCAT(cysigyrReflectFn_, UniqueId)(::cysigyr::TypeBuilder<Type> & type);       \
-    static const ::cysigyr::detail::StaticTypeRegistrar<Type> CY_CONCAT(                           \
+    static ::cysigyr::detail::StaticTypeRegistrar<Type> CY_CONCAT(                                 \
         cysigyrReflectReg_, UniqueId)((ModuleIdExpr), (CanonicalName),                             \
                                       &CY_CONCAT(cysigyrReflectFn_, UniqueId));                    \
     static void CY_CONCAT(cysigyrReflectFn_, UniqueId)(::cysigyr::TypeBuilder<Type> & type)
@@ -221,7 +221,7 @@ struct NullEnumBuilder {
                   "CySigyr: CYSIGYR_REFLECT_ENUM canonical name disagrees with CYSIGYR_DECLARE_TYPE_NAME"); \
     static void CY_CONCAT(cysigyrReflectEnumFn_, UniqueId)(                                        \
         ::cysigyr::EnumBuilder<EnumType> & enumType);                                              \
-    static const ::cysigyr::detail::StaticEnumRegistrar<EnumType> CY_CONCAT(                       \
+    static ::cysigyr::detail::StaticEnumRegistrar<EnumType> CY_CONCAT(                             \
         cysigyrReflectEnumReg_, UniqueId)((ModuleIdExpr), (CanonicalName),                         \
                                           &CY_CONCAT(cysigyrReflectEnumFn_, UniqueId));            \
     static void CY_CONCAT(cysigyrReflectEnumFn_, UniqueId)(                                        \

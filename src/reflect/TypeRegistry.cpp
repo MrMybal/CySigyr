@@ -3,6 +3,7 @@
 
 #include "cysigyr/reflect/TypeRegistry.h"
 
+#include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hash.h"
 
 #include <algorithm>
@@ -15,7 +16,8 @@ namespace {
 
 constexpr u32 kMaxInheritanceDepth = 32;
 
-std::atomic<bool> gGlobalAlive{false};
+/// The registry the host installed, if any (see TypeRegistry::installGlobal). The library never owns one.
+std::atomic<TypeRegistry*> gGlobal{nullptr};
 
 /// Process-wide source of registry generations: values are unique across all TypeRegistry instances, so a
 /// (registry address, generation) pair can never be reused by a destroyed registry's successor.
@@ -23,11 +25,50 @@ std::atomic<u64> gNextGeneration{1};
 
 [[nodiscard]] u64 nextGeneration() noexcept { return gNextGeneration.fetch_add(1, std::memory_order_relaxed); }
 
-struct GlobalRegistryHolder {
-    TypeRegistry registry;
-    GlobalRegistryHolder() { gGlobalAlive.store(true, std::memory_order_release); }
-    ~GlobalRegistryHolder() { gGlobalAlive.store(false, std::memory_order_release); }
+// The static declarations of the process, as a list threaded through the objects the macros make. Both are
+// constant-initialized: a declaration of another file may link itself before this file's dynamic initialization
+// has run. The lock is held for a few pointer reads / writes only, never across a call into a registry.
+constinit std::atomic_flag gDeclarationsLock{};
+constinit detail::StaticDeclaration* gDeclarations = nullptr;
+
+struct DeclarationsGuard {
+    DeclarationsGuard() noexcept {
+        while (gDeclarationsLock.test_and_set(std::memory_order_acquire)) {
+        }
+    }
+    ~DeclarationsGuard() { gDeclarationsLock.clear(std::memory_order_release); }
+    CY_NON_COPYABLE_NON_MOVABLE(DeclarationsGuard);
 };
+
+/// Registers one declaration in `registry` and remembers the answer in it. True when registered.
+bool applyDeclaration(detail::StaticDeclaration& declaration, TypeRegistry& registry) {
+    const cysokl::Status status = declaration.apply(declaration, registry);
+    const DeclarationsGuard guard;
+    if (status.ok()) {
+        declaration.registeredIn = &registry;
+        declaration.refusedBy = nullptr;
+        return true;
+    }
+    declaration.registeredIn = nullptr;
+    declaration.refusedBy = &registry;
+    return false;
+}
+
+/// `registry` dropped descriptions: the declarations that made them, and those it refused because of them (same
+/// TypeId), are free to be registered again. `removed` (`count` TypeId values) is sorted; nullptr means
+/// "everything" (clear()). Allocates nothing.
+void forgetDeclarations(const TypeRegistry& registry, const u64* removed, usize count) noexcept {
+    const DeclarationsGuard guard;
+    for (detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+        if (d->registeredIn != &registry && d->refusedBy != &registry) {
+            continue;
+        }
+        if (removed == nullptr || std::binary_search(removed, removed + count, d->typeId.value())) {
+            d->registeredIn = nullptr;
+            d->refusedBy = nullptr;
+        }
+    }
+}
 
 using TypeMap = std::unordered_map<TypeId, std::shared_ptr<const TypeMeta>>;
 
@@ -243,11 +284,129 @@ auto TypeRegistry::withFlatIndex(TypeId typeId, Fn&& fn) const noexcept {
 }
 
 TypeRegistry& TypeRegistry::global() noexcept {
-    static GlobalRegistryHolder holder;
-    return holder.registry;
+    TypeRegistry* const registry = gGlobal.load(std::memory_order_acquire);
+    if (registry == nullptr) {
+        CY_PANIC("cysigyr::TypeRegistry::global() called while no registry is installed "
+                 "(install one with TypeRegistry::installGlobal or GlobalRegistryScope)");
+    }
+    return *registry;
 }
 
-bool TypeRegistry::isGlobalAlive() noexcept { return gGlobalAlive.load(std::memory_order_acquire); }
+TypeRegistry* TypeRegistry::installedGlobal() noexcept { return gGlobal.load(std::memory_order_acquire); }
+
+bool TypeRegistry::isGlobalAlive() noexcept { return gGlobal.load(std::memory_order_acquire) != nullptr; }
+
+void TypeRegistry::installGlobal(TypeRegistry* registry) noexcept {
+    gGlobal.store(registry, std::memory_order_release);
+}
+
+TypeRegistry::~TypeRegistry() {
+    TypeRegistry* self = this;
+    gGlobal.compare_exchange_strong(self, nullptr, std::memory_order_acq_rel);
+    const DeclarationsGuard guard;
+    for (detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+        if (d->registeredIn == this) {
+            d->registeredIn = nullptr;
+        }
+        if (d->refusedBy == this) {
+            d->refusedBy = nullptr;
+        }
+    }
+}
+
+usize TypeRegistry::registerStaticDeclarations() {
+    // The list is copied first: registering allocates and takes the registry lock, which the list lock must
+    // never wait for.
+    std::vector<detail::StaticDeclaration*> pending;
+    {
+        usize count = 0;
+        {
+            const DeclarationsGuard guard;
+            for (const detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+                count += (d->registeredIn == nullptr && d->refusedBy != this) ? 1u : 0u;
+            }
+        }
+        pending.reserve(count); // outside the spin lock: may allocate
+        const DeclarationsGuard guard;
+        for (detail::StaticDeclaration* d = gDeclarations; d != nullptr && pending.size() < count; d = d->next) {
+            if (d->registeredIn == nullptr && d->refusedBy != this) {
+                pending.push_back(d);
+            }
+        }
+    }
+    // In the order of the names: the list's own order is the order of static initialization, which a linker is
+    // free to change, and a duplicate must always be refused on the same side (the higher module id).
+    std::sort(pending.begin(), pending.end(),
+              [](const detail::StaticDeclaration* a, const detail::StaticDeclaration* b) {
+                  if (a->canonicalName != b->canonicalName) {
+                      return a->canonicalName < b->canonicalName;
+                  }
+                  return a->moduleId.value() < b->moduleId.value();
+              });
+    usize registered = 0;
+    for (detail::StaticDeclaration* declaration : pending) {
+        registered += applyDeclaration(*declaration, *this) ? 1u : 0u;
+    }
+    return registered;
+}
+
+usize TypeRegistry::staticDeclarationCount() noexcept {
+    const DeclarationsGuard guard;
+    usize count = 0;
+    for (const detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+        ++count;
+    }
+    return count;
+}
+
+namespace detail {
+
+void linkStaticDeclaration(StaticDeclaration& declaration) noexcept {
+    {
+        const DeclarationsGuard guard;
+        declaration.previous = nullptr;
+        declaration.next = gDeclarations;
+        if (gDeclarations != nullptr) {
+            gDeclarations->previous = &declaration;
+        }
+        gDeclarations = &declaration;
+    }
+    // A module loaded while the host runs: its types are wanted now.
+    if (TypeRegistry* const registry = gGlobal.load(std::memory_order_acquire)) {
+        static_cast<void>(applyDeclaration(declaration, *registry));
+    }
+}
+
+void unlinkStaticDeclaration(StaticDeclaration& declaration) noexcept {
+    TypeRegistry* holder = nullptr;
+    {
+        const DeclarationsGuard guard;
+        holder = declaration.registeredIn;
+        declaration.registeredIn = nullptr;
+        declaration.refusedBy = nullptr;
+        if (declaration.previous != nullptr) {
+            declaration.previous->next = declaration.next;
+        } else if (gDeclarations == &declaration) {
+            gDeclarations = declaration.next;
+        }
+        if (declaration.next != nullptr) {
+            declaration.next->previous = declaration.previous;
+        }
+        declaration.next = nullptr;
+        declaration.previous = nullptr;
+    }
+    // Only what this declaration registered, and only while this module still owns it: a newer version of the
+    // module, loaded before the old one goes, keeps its types.
+    if (holder != nullptr) {
+        if (declaration.isEnum) {
+            holder->unregisterEnum(declaration.typeId, declaration.moduleId);
+        } else {
+            holder->unregisterType(declaration.typeId, declaration.moduleId);
+        }
+    }
+}
+
+} // namespace detail
 
 cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
     if (!meta.id.isValid() || meta.canonicalName.empty()) {
@@ -330,6 +489,8 @@ bool TypeRegistry::removeOne(TypeId id, bool isEnum, bool checkOwner, ModuleId o
         generation_.store(nextGeneration(), std::memory_order_release);
         listenersSnapshot = listeners_;
     }
+    const u64 removed = id.value();
+    forgetDeclarations(*this, &removed, 1);
     for (IModuleLifecycleListener* listener : listenersSnapshot) {
         if (listener != nullptr) {
             listener->onTypeUnregistered(id, removedOwner);
@@ -381,6 +542,19 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
         listenersSnapshot = listeners_;
     }
 
+    if (removed > 0) {
+        std::vector<u64> removedIds;
+        removedIds.reserve(removed);
+        for (const auto& meta : doomedTypes) {
+            removedIds.push_back(meta->id.value());
+        }
+        for (const auto& meta : doomedEnums) {
+            removedIds.push_back(meta->id.value());
+        }
+        std::sort(removedIds.begin(), removedIds.end());
+        forgetDeclarations(*this, removedIds.data(), removedIds.size());
+    }
+
     // Notify listeners outside the lock while doomed metadata stays alive until caches are purged. Metadata
     // still referenced by an in-flight dispatch (lookup results hold a shared_ptr) outlives this scope safely.
     for (IModuleLifecycleListener* listener : listenersSnapshot) {
@@ -420,8 +594,10 @@ void TypeRegistry::clear() {
         staleIndex.swap(flatIndex_);
         generation_.store(nextGeneration(), std::memory_order_release);
         doomedEnums.swap(enums_);
+        staticRegistrationFailures_.clear(); // the declarations are retried on the next registerStaticDeclarations
         listenersSnapshot = listeners_;
     }
+    forgetDeclarations(*this, nullptr, 0);
     std::vector<ModuleId> modules;
     for (const auto& [id, meta] : doomedTypes) {
         if (std::find(modules.begin(), modules.end(), meta->moduleId) == modules.end()) {
@@ -712,6 +888,93 @@ cysokl::Status TypeRegistry::setField(AnyMutView instance, FieldId fieldId, cons
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Invalid instance for setField");
     }
     return setFoundField(findFieldByIdRecursive(instance.typeId(), fieldId), instance, value);
+}
+
+namespace {
+
+/// Splits off the first segment of a dotted field path. Returns false for an empty segment.
+[[nodiscard]] bool nextSegment(std::string_view& rest, std::string_view& segment, bool& last) noexcept {
+    const usize dot = rest.find('.');
+    last = dot == std::string_view::npos;
+    segment = last ? rest : rest.substr(0, dot);
+    rest = last ? std::string_view{} : rest.substr(dot + 1);
+    return !segment.empty();
+}
+
+/// Walks `path` from `instance` through direct offsets. With `stopBeforeLast`, the walk stops at the owner of
+/// the last segment and returns its lookup in `lastField` (the view is then the adjusted owner view).
+template <typename ViewT>
+[[nodiscard]] cysokl::Result<ViewT> walkFieldPath(const TypeRegistry& registry, ViewT instance, std::string_view path,
+                                                  bool stopBeforeLast, FieldLookupResult* lastField) noexcept {
+    if (!instance.isValid()) {
+        return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Invalid instance for a field path");
+    }
+    ViewT current = instance;
+    std::string_view rest = path;
+    std::string_view segment;
+    bool last = false;
+    while (true) {
+        if (!nextSegment(rest, segment, last)) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Empty segment in field path");
+        }
+        FieldLookupResult found = registry.findFieldRecursive(current.typeId(), segment);
+        if (!found) {
+            return cysokl::Status(cysokl::ErrorCode::NotFound, "Field not found");
+        }
+        ViewT owner;
+        if constexpr (std::is_same_v<ViewT, AnyView>) {
+            owner = adjustView(current, found.baseOffset, found.declaringTypeId);
+        } else {
+            owner = adjustMutView(current, found.baseOffset, found.declaringTypeId);
+        }
+        if (last && stopBeforeLast) {
+            *lastField = std::move(found);
+            return owner;
+        }
+        if constexpr (!std::is_same_v<ViewT, AnyView>) {
+            if (found.field->isConstMember) {
+                return cysokl::Status(cysokl::ErrorCode::PermissionDenied, "Field is a const member");
+            }
+        }
+        const ViewT next = found.field->view(owner);
+        if (!next.isValid()) {
+            return cysokl::Status(cysokl::ErrorCode::NotSupported,
+                                  "Field has no direct offset (reached through a virtual base)");
+        }
+        if (last) {
+            return next;
+        }
+        current = next;
+    }
+}
+
+} // namespace
+
+cysokl::Result<AnyView> TypeRegistry::fieldView(AnyView instance, std::string_view path) const noexcept {
+    return walkFieldPath(*this, instance, path, false, nullptr);
+}
+
+cysokl::Result<AnyMutView> TypeRegistry::fieldView(AnyMutView instance, std::string_view path) const noexcept {
+    return walkFieldPath(*this, instance, path, false, nullptr);
+}
+
+cysokl::Result<Variant> TypeRegistry::getFieldPath(AnyView instance, std::string_view path) const noexcept {
+    FieldLookupResult found;
+    auto owner = walkFieldPath(*this, instance, path, true, &found);
+    if (owner.failed()) {
+        return owner.status();
+    }
+    return found.field->get(owner.value());
+}
+
+cysokl::Status TypeRegistry::setFieldPath(AnyMutView instance, std::string_view path,
+                                          const Variant& value) const noexcept {
+    FieldLookupResult found;
+    auto owner = walkFieldPath(*this, instance, path, true, &found);
+    if (owner.failed()) {
+        return owner.status();
+    }
+    return found.field->set(owner.value(), value);
 }
 
 #if CYSIGYR_WITH_SCRIPT_BINDINGS

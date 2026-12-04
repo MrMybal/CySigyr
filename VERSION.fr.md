@@ -4,7 +4,39 @@ Version actuelle de la bibliothèque : **0.1.0**, **en développement**. Les sou
 
 ## Non publié
 
-Correctifs et optimisations de la réflexion, de l’export de schémas et du cycle du scripting.
+Correctifs et optimisations de la réflexion, de l’export de schémas et du cycle du scripting ; fiche Cyngine 4 :
+validée contre les derniers commits de CySokl, CySkalyr et CyKive, avec Clang 23.1.7, dans les quatre paliers.
+
+Fiche Cyngine (2026-12-04) :
+
+- **Rupture — registre global fourni par l’hôte.** La bibliothèque ne crée plus de registre au premier appel.
+  `TypeRegistry::installGlobal(registre)` en installe un (un registre se désinstalle quand il est détruit),
+  `TypeRegistry::global()` s’arrête net (`CY_PANIC`) si aucun n’est installé, `installedGlobal()` le rend ou rend nul.
+  `GlobalRegistryScope` (au début de `main`) possède, installe et remplit un registre pour un programme sans hôte.
+- **Rupture — les déclarations statiques ne remplissent rien avant `main`.** `CYSIGYR_REFLECT` / `CYSIGYR_REFLECT_ENUM`
+  inscrivent une `detail::StaticDeclaration` dans une liste, sans allocation. `registerStaticDeclarations()` les
+  applique triées par nom canonique puis par module (indépendant de l’ordre d’édition de liens ; un nom en double garde
+  le module d’identifiant le plus petit). Une déclaration construite alors qu’un registre global est installé (module
+  chargé en cours d’exécution) s’y inscrit aussitôt et en sort à sa destruction. `unregisterModule`, `unregisterType`
+  et `clear` rendent les déclarations de nouveau inscriptibles ; `clear` vide aussi `staticRegistrationFailures()`.
+  Les enregistreurs exposent `registeredIn` / `refusedBy` au lieu de `registered`.
+- Ajout : ABI C `cysigyr_registry_create`, `cysigyr_registry_destroy`, `cysigyr_install_global_registry`,
+  `cysigyr_registry_register_static_declarations`, `cysigyr_release_thread_buffers` ; `cysigyr_global_registry()`
+  rend NULL tant qu’aucun registre n’est installé.
+- Correction : le décalage est relevé pour tout champ qui n’est pas atteint à travers une base virtuelle (les types
+  avec une base qui porte des champs, une table virtuelle ou un `std::string` n’en avaient aucun).
+- Ajout : vues de champ sans copie et chemins imbriqués — `FieldMeta::view`, `TypeRegistry::fieldView` (`"place.x"`),
+  `getFieldPath`, `setFieldPath` ; `FieldMeta::isConstMember`.
+- Ajout : champs `cysokl::String` lus et écrits en texte (nom canonique `cysokl.String`) ; noms canoniques
+  `cysokl.Vector<T>` et accès élément par élément par `FieldMeta::sequence` (`SequenceOps`).
+- Ajout : options CMake `CYSIGYR_CYNGINE_STRICT`, `CYSIGYR_CYNGINE_TIER`, `CYSIGYR_CURRENT_MODULE_NAME` ;
+  `-Wno-c2y-extensions` pour Clang 23 (`__COUNTER__` sous `-Wpedantic`).
+- Ajout : `scripts/deps.py` (derniers commits des dépendances, aucune version épinglée), `scripts/validate_cyngine.py`
+  (quatre paliers, Windows et WSL, regroupement des sources), `docs/BuildManifest.md`.
+- Validé contre CySokl `db9846efdb2c98a8ebfc3a66fae120ea63e78bb2`, CySkalyr
+  `b4f0ab17dd084d68ef076300d04953c19e4a944f`, CyKive `027eb99b39337570a0b7fad6d93e4e948e4e924e`.
+
+Audit (2026-12-03) :
 
 - Ajout : manuel hors ligne complet en anglais/français, généré avec CyDoc 0.2.0 et installé avec le paquet CMake.
 - Mise à jour : README bilingues, notes de version traduites, découverte portable de CySokl (`--cysokl-prefix` / `CYSOKL_PREFIX`) et préréglages Windows.

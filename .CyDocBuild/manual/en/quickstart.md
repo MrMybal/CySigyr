@@ -5,7 +5,7 @@ description: Install CySigyr and create a minimal reflected object.
 section: Guide
 parent: overview
 order: 10
-revision: 1
+revision: 2
 previous: overview
 next: architecture
 ---
@@ -59,6 +59,7 @@ CYSIGYR_REFLECT(Health, "game.Health") {
 }
 
 int main() {
+    cysigyr::GlobalRegistryScope scope; // the program owns the global registry
     Health health;
     auto& registry = cysigyr::TypeRegistry::global();
     auto result = registry.getField(cysigyr::AnyView::from(health), "hp");

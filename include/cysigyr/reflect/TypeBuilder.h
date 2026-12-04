@@ -96,6 +96,46 @@ struct MethodTraits<RetT (*)(Args...)> {
 template <typename RetT, typename... Args>
 struct MethodTraits<RetT (*)(Args...) noexcept> : MethodTraits<RetT (*)(Args...)> {};
 
+/// Sequence fields (cysokl::Vector<T>): FieldMeta::sequence points at one constant SequenceOps per type.
+template <typename V>
+struct SequenceTraits {
+    static constexpr bool kIsSequence = false;
+};
+
+template <typename T>
+struct SequenceTraits<cysokl::SmallVector<T, 0, cysokl::GlobalAllocator>> {
+    static constexpr bool kIsSequence = HasCanonicalTypeName<T>;
+    using Element = T;
+    using Sequence = cysokl::SmallVector<T, 0, cysokl::GlobalAllocator>;
+
+    static usize size(const void* s) noexcept { return static_cast<const Sequence*>(s)->size(); }
+    static void* element(void* s, usize i) noexcept {
+        auto* v = static_cast<Sequence*>(s);
+        return i < v->size() ? static_cast<void*>(v->data() + i) : nullptr;
+    }
+    static const void* constElement(const void* s, usize i) noexcept {
+        const auto* v = static_cast<const Sequence*>(s);
+        return i < v->size() ? static_cast<const void*>(v->data() + i) : nullptr;
+    }
+    static cysokl::Status resize(void* s, usize count) noexcept {
+        try {
+            static_cast<Sequence*>(s)->resize(count);
+            return cysokl::Status::success();
+        } catch (...) {
+            return cysokl::Status(cysokl::ErrorCode::OutOfMemory, "Sequence resize failed");
+        }
+    }
+};
+
+template <typename V>
+inline constexpr SequenceOps kSequenceOps{
+    TypeId::of<typename SequenceTraits<V>::Element>(),
+    &SequenceTraits<V>::size,
+    &SequenceTraits<V>::element,
+    &SequenceTraits<V>::constElement,
+    std::is_default_constructible_v<typename SequenceTraits<V>::Element> ? &SequenceTraits<V>::resize : nullptr,
+};
+
 /// True when BaseT is an unambiguous, NON-virtual base of DerivedT (a static_cast downcast is ill-formed
 /// for virtual and ambiguous bases). A virtual base has no fixed offset, so it cannot be reflected.
 template <typename DerivedT, typename BaseT>
@@ -448,11 +488,19 @@ public:
         fm.ownerTypeId = meta_.id;
         fm.size = sizeof(ValueT);
         fm.alignment = alignof(ValueT);
+        fm.isConstMember = std::is_const_v<ValueT>;
+        if constexpr (detail::SequenceTraits<std::remove_cv_t<ValueT>>::kIsSequence) {
+            fm.sequence = &detail::kSequenceOps<std::remove_cv_t<ValueT>>;
+        }
 
         if (prototype_ != nullptr) {
             // `.*` accepts a pointer to a member of a base class of T (inherited fields are supported).
             const auto& member = prototype_->*MemberPtr;
-            if constexpr (std::is_standard_layout_v<T>) {
+            // The offset is taken on the prototype for every type, not only standard-layout ones: a member reached
+            // without crossing a virtual base sits at the same place in every T, whatever else T holds (bases
+            // with fields, std::string members, a vtable). Only a member behind a virtual base has no fixed
+            // offset and keeps the getter/setter (copy) path.
+            if constexpr (detail::NonVirtualBaseOf<T, OwnerT>) {
                 fm.offset = static_cast<usize>(reinterpret_cast<const byte*>(&member) -
                                                reinterpret_cast<const byte*>(prototype_));
             }
@@ -699,75 +747,83 @@ private:
 // ---------------------------------------------------------------------------------------------------
 namespace detail {
 
+/// The object a CYSIGYR_REFLECT makes. Constructing it allocates nothing and touches no registry: it only links
+/// itself into the process list of static declarations (TypeRegistry::registerStaticDeclarations builds and
+/// registers the description later), unless a global registry is already installed (a module loaded while the
+/// host runs), in which case it registers there at once. Its destructor takes the description back out of the
+/// registry that holds it, if it is still owned by this module.
 template <typename T>
-struct StaticTypeRegistrar {
+struct StaticTypeRegistrar final : StaticDeclaration {
     using DescribeFn = void (*)(TypeBuilder<T>&);
 
-    ModuleId moduleId{};
-    TypeId typeId{};
-    bool registered = false;
+    DescribeFn describe = nullptr;
 
-    StaticTypeRegistrar(ModuleId modId, std::string_view canonicalName, DescribeFn fn)
-        : moduleId(modId), typeId(TypeId::fromName(canonicalName)) {
-        // Accessing TypeRegistry::global() here ensures it is constructed before this registrar
-        // and therefore destroyed strictly after ~StaticTypeRegistrar() on shutdown.
-        TypeRegistry& reg = TypeRegistry::global();
-        cysokl::Status status = cysokl::Status::success();
-        {
-            TypeBuilder<T> builder(canonicalName, modId);
-            if (fn != nullptr) {
-                fn(builder);
-            }
-            status = reg.registerType(std::move(builder).build());
-        }
-        registered = status.ok();
-        if (!registered) {
-            reg.recordStaticRegistrationFailure(canonicalName, status);
-        }
+    StaticTypeRegistrar(ModuleId modId, std::string_view name, DescribeFn fn) noexcept : describe(fn) {
+        apply = &applyTo;
+        canonicalName = name;
+        moduleId = modId;
+        typeId = TypeId::fromName(name);
+        isEnum = false;
+        linkStaticDeclaration(*this);
     }
 
-    ~StaticTypeRegistrar() {
-        // Only remove what this registrar actually registered, and only while it is still owned by this module:
-        // a failed duplicate (e.g. new DLL version loaded before the old one unloads) must never remove the type.
-        if (registered && TypeRegistry::isGlobalAlive()) {
-            TypeRegistry::global().unregisterType(typeId, moduleId);
-        }
-    }
+    ~StaticTypeRegistrar() { unlinkStaticDeclaration(*this); }
 
     StaticTypeRegistrar(const StaticTypeRegistrar&) = delete;
     StaticTypeRegistrar& operator=(const StaticTypeRegistrar&) = delete;
+
+private:
+    static cysokl::Status applyTo(StaticDeclaration& self, TypeRegistry& registry) {
+        auto& declaration = static_cast<StaticTypeRegistrar&>(self);
+        cysokl::Status status = cysokl::Status::success();
+        {
+            TypeBuilder<T> builder(declaration.canonicalName, declaration.moduleId);
+            if (declaration.describe != nullptr) {
+                declaration.describe(builder);
+            }
+            status = registry.registerType(std::move(builder).build());
+        }
+        if (!status.ok()) {
+            registry.recordStaticRegistrationFailure(declaration.canonicalName, status);
+        }
+        return status;
+    }
 };
 
+/// The object a CYSIGYR_REFLECT_ENUM makes (same lifecycle as StaticTypeRegistrar).
 template <typename E>
-struct StaticEnumRegistrar {
+struct StaticEnumRegistrar final : StaticDeclaration {
     using DescribeFn = void (*)(EnumBuilder<E>&);
 
-    ModuleId moduleId{};
-    TypeId typeId{};
-    bool registered = false;
+    DescribeFn describe = nullptr;
 
-    StaticEnumRegistrar(ModuleId modId, std::string_view canonicalName, DescribeFn fn)
-        : moduleId(modId), typeId(TypeId::fromName(canonicalName)) {
-        TypeRegistry& reg = TypeRegistry::global();
-        EnumBuilder<E> builder(canonicalName, modId);
-        if (fn != nullptr) {
-            fn(builder);
-        }
-        const cysokl::Status status = reg.registerEnum(std::move(builder).build());
-        registered = status.ok();
-        if (!registered) {
-            reg.recordStaticRegistrationFailure(canonicalName, status);
-        }
+    StaticEnumRegistrar(ModuleId modId, std::string_view name, DescribeFn fn) noexcept : describe(fn) {
+        apply = &applyTo;
+        canonicalName = name;
+        moduleId = modId;
+        typeId = TypeId::fromName(name);
+        isEnum = true;
+        linkStaticDeclaration(*this);
     }
 
-    ~StaticEnumRegistrar() {
-        if (registered && TypeRegistry::isGlobalAlive()) {
-            TypeRegistry::global().unregisterEnum(typeId, moduleId);
-        }
-    }
+    ~StaticEnumRegistrar() { unlinkStaticDeclaration(*this); }
 
     StaticEnumRegistrar(const StaticEnumRegistrar&) = delete;
     StaticEnumRegistrar& operator=(const StaticEnumRegistrar&) = delete;
+
+private:
+    static cysokl::Status applyTo(StaticDeclaration& self, TypeRegistry& registry) {
+        auto& declaration = static_cast<StaticEnumRegistrar&>(self);
+        EnumBuilder<E> builder(declaration.canonicalName, declaration.moduleId);
+        if (declaration.describe != nullptr) {
+            declaration.describe(builder);
+        }
+        const cysokl::Status status = registry.registerEnum(std::move(builder).build());
+        if (!status.ok()) {
+            registry.recordStaticRegistrationFailure(declaration.canonicalName, status);
+        }
+        return status;
+    }
 };
 
 } // namespace detail

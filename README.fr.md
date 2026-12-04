@@ -50,10 +50,10 @@ Installez la bibliothèque avec les commandes suivantes, puis utilisez `find_pac
 ```sh
 git clone https://github.com/MrMybal/CySigyr.git
 cd CySigyr
-python scripts/build.py --config Release --cysokl-prefix ../CySokl/build/install --install-prefix build/install
+python scripts/build.py --config Release --deps --install-prefix build/install
 ```
 
-Le script configure, compile, exécute les tests activés et installe le paquet. Il détecte Visual Studio sous Windows. Adaptez `--cysokl-prefix` à votre installation ; la valeur par défaut est le dossier voisin `CySokl/build/install`, remplaçable avec `CYSOKL_PREFIX`.
+Le script configure, compile, exécute les tests activés et installe le paquet. Il détecte Visual Studio sous Windows. `--deps` compile d’abord CySokl, CySkalyr et CyKive depuis le dernier commit de leurs dépôts voisins (`scripts/deps.py` ; aucune version épinglée) dans `build/deps`, qui devient le préfixe par défaut. Pour une autre installation, passez `--cysokl-prefix` ou `CYSOKL_PREFIX`. `python scripts/validate_cyngine.py [--wsl]` construit et teste dans les conditions de Cyngine (Clang 23, quatre paliers) ; voir [docs/BuildManifest.md](docs/BuildManifest.md).
 
 ```cmake
 find_package(CySigyr 0.1 CONFIG REQUIRED)
@@ -67,6 +67,8 @@ target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 | `CySigyr::ScriptContract` | Contrats de runtimes externes et de débogage, avec `ScriptHost` |
 | `CySigyr::CAbi` | Interface C pure |
 | `CySigyr::CySigyr` | Cible globale, réduite à Headers lorsque la réflexion est désactivée |
+
+Le programme possède le registre global : rien n’est enregistré avant `main` et rien ne reste alloué après la destruction du registre. Installez-en un au début de `main` (`cysigyr::GlobalRegistryScope registry;`), ou créez un `TypeRegistry`, passez-le à `TypeRegistry::installGlobal` et appelez `registerStaticDeclarations()`.
 
 Utilisez `--shared` pour produire les bibliothèques partagées. Les plugins qui partagent le registre global entre DLL doivent tous lier les mêmes bibliothèques partagées CySigyr. Consultez le [guide d’intégration](Documentation/Documentation.html#/fr/architecture/linking) et les [profils de compilation](Documentation/Documentation.html#/fr/profiles).
 

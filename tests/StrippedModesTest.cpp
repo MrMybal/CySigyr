@@ -118,4 +118,9 @@ CYSIGYR_TEST(StrippedSchemaJsonReflectsDisabledFeatures) {
     CYSIGYR_CHECK(json.find("\"speed\"") != std::string::npos);
 }
 
-int main() { return cysigyr::test::runAll("CySigyr.StrippedModesTest"); }
+int main() {
+    // The host owns the global registry: installed here, with every CYSIGYR_REFLECT declaration registered,
+    // and destroyed (nothing left allocated) when main returns.
+    const cysigyr::GlobalRegistryScope registry;
+    return cysigyr::test::runAll("CySigyr.StrippedModesTest");
+}

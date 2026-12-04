@@ -5,7 +5,7 @@ description: Declare canonical types and access their reflected members safely.
 section: Public API
 parent: architecture
 order: 30
-revision: 1
+revision: 2
 ---
 
 ## Declare members {#declarations}
@@ -33,6 +33,10 @@ CYSIGYR_REFLECT(Health, "game.Health") {
 ```
 
 Field IDs are explicit and should remain stable for persisted schemas. Default method parameters are registered by zero-based parameter index. Editor metadata uses `CYSIGYR_EDITOR_META(...)`; serialization metadata uses `CYSIGYR_SERIALIZATION_META(...)` so stripped builds can discard them.
+
+## Global registry {#global-registry}
+
+The program owns the global registry: `CYSIGYR_REFLECT` declarations fill nothing before `main` and wait in a list. A `cysigyr::GlobalRegistryScope` at the top of `main` installs a registry, registers every declaration and releases everything at the end of `main`. A host can do the same by hand: make a `TypeRegistry`, call `TypeRegistry::installGlobal(&registry)` and `registry.registerStaticDeclarations()`. `TypeRegistry::global()` stops the program if no registry is installed. Declarations are registered sorted by canonical name then module id, so the link order never changes the result.
 
 ## Access and invoke {#dispatch}
 

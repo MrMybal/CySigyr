@@ -195,8 +195,11 @@ CYSIGYR_TEST(Audit_1_3_RegistrarDoesNotRemoveForeignType) {
                 .ok());
         const usize failuresBefore = reg.staticRegistrationFailures().size();
         {
+            // Constructed while a global registry is installed (a module loaded at run time): applied at once, and
+            // refused because another module owns the name. The refusal is kept in the declaration.
             detail::StaticTypeRegistrar<AuditVictim> stale(ModuleId::fromName("audit.stale"), "audit.Victim", nullptr);
-            CYSIGYR_CHECK(!stale.registered);
+            CYSIGYR_CHECK(stale.registeredIn == nullptr);
+            CYSIGYR_CHECK(stale.refusedBy == &reg);
         }
         CYSIGYR_CHECK(reg.findType("audit.Victim") != nullptr);
         CYSIGYR_CHECK(reg.staticRegistrationFailures().size() == failuresBefore + 1);
@@ -745,4 +748,9 @@ CYSIGYR_TEST(Audit_O6_CAbiSchemaExportNeverStale) {
     CYSIGYR_CHECK(otherSize == SchemaExporter::exportJson(other).size() + 1);
 }
 
-int main() { return cysigyr::test::runAll("CySigyr.AuditRegression"); }
+int main() {
+    // The host owns the global registry: installed here, with every CYSIGYR_REFLECT declaration registered,
+    // and destroyed (nothing left allocated) when main returns.
+    const cysigyr::GlobalRegistryScope registry;
+    return cysigyr::test::runAll("CySigyr.AuditRegression");
+}

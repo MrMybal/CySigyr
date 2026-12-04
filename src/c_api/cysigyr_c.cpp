@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstring>
+#include <new>
 
 namespace {
 
@@ -193,9 +194,22 @@ void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch) 
 }
 
 /// Per-thread copy of the last OwnedString returned by get_field / invoke (see lifetime notes in cysigyr_c.h).
+/// Released by cysigyr_release_thread_buffers().
 [[nodiscard]] std::string* resultScratch() noexcept {
     thread_local std::string tlScratch;
     return &tlScratch;
+}
+
+/// Per-thread JSON of the last schema size query (two-step protocol of cysigyr_export_schema_json).
+struct SchemaCache {
+    const TypeRegistry* registry = nullptr;
+    u64 generation = 0;
+    std::string json;
+};
+
+[[nodiscard]] SchemaCache& schemaCache() noexcept {
+    thread_local SchemaCache tlCache;
+    return tlCache;
 }
 
 #if CYSIGYR_WITH_SCRIPT_BINDINGS
@@ -211,6 +225,11 @@ extern "C" {
 
 const char* cysigyr_version_string(void) noexcept { return cysigyr::versionString(); }
 
+void cysigyr_release_thread_buffers(void) noexcept {
+    std::string().swap(*resultScratch());
+    schemaCache() = SchemaCache{};
+}
+
 cysigyr_type_id_t cysigyr_type_id_from_name(const char* canonical_name) noexcept {
     if (canonical_name == nullptr) {
         return 0;
@@ -225,8 +244,24 @@ cysigyr_module_id_t cysigyr_module_id_from_name(const char* module_name) noexcep
     return cysigyr::ModuleId::fromName(module_name).value();
 }
 
+cysigyr_registry_t* cysigyr_registry_create(void) noexcept {
+    return reinterpret_cast<cysigyr_registry_t*>(new (std::nothrow) TypeRegistry());
+}
+
+void cysigyr_registry_destroy(cysigyr_registry_t* reg) noexcept { delete asRegMut(reg); }
+
+void cysigyr_install_global_registry(cysigyr_registry_t* reg) noexcept { TypeRegistry::installGlobal(asRegMut(reg)); }
+
+size_t cysigyr_registry_register_static_declarations(cysigyr_registry_t* reg) noexcept {
+    try {
+        return reg != nullptr ? asRegMut(reg)->registerStaticDeclarations() : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
 cysigyr_registry_t* cysigyr_global_registry(void) noexcept {
-    return reinterpret_cast<cysigyr_registry_t*>(&cysigyr::TypeRegistry::global());
+    return reinterpret_cast<cysigyr_registry_t*>(TypeRegistry::installedGlobal());
 }
 
 size_t cysigyr_registry_type_count(const cysigyr_registry_t* reg) noexcept {
@@ -595,12 +630,7 @@ cysigyr_status_t cysigyr_export_schema_json(const cysigyr_registry_t* reg, char*
         // kept per thread, tagged with the registry and its generation, and reused while the registry is
         // unchanged. The generation is read *before* exporting: a concurrent change makes the tag stale, never
         // the content, so a later call recomputes instead of returning outdated JSON.
-        struct SchemaCache {
-            const TypeRegistry* registry = nullptr;
-            u64 generation = 0;
-            std::string json;
-        };
-        thread_local SchemaCache cache;
+        SchemaCache& cache = schemaCache();
 
         const TypeRegistry* registry = asReg(reg);
         const u64 generation = registry->generation();

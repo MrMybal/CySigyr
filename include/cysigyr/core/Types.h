@@ -8,11 +8,14 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
 
+#include "cysokl/containers/Vector.h"
 #include "cysokl/hash/Hash.h"
 #include "cysokl/hash/Name.h"
 #include "cysokl/types/Primitives.h"
+#include "cysokl/text/String.h"
 #include "cysokl/types/Uuid.h"
 
+#include <array>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -390,6 +393,7 @@ CYSIGYR_DECLARE_TYPE_NAME(cysokl::Uuid, "cysokl.Uuid");
 CYSIGYR_DECLARE_TYPE_NAME(cysigyr::EntityHandle, "cysigyr.EntityHandle");
 CYSIGYR_DECLARE_TYPE_NAME(std::string_view, "string_view");
 CYSIGYR_DECLARE_TYPE_NAME(std::string, "string");
+CYSIGYR_DECLARE_TYPE_NAME(cysokl::String, "cysokl.String");
 CYSIGYR_DECLARE_TYPE_NAME(cysigyr::Vec2f, "cysigyr.Vec2f");
 CYSIGYR_DECLARE_TYPE_NAME(cysigyr::Vec3f, "cysigyr.Vec3f");
 CYSIGYR_DECLARE_TYPE_NAME(cysigyr::Vec4f, "cysigyr.Vec4f");
@@ -397,6 +401,45 @@ CYSIGYR_DECLARE_TYPE_NAME(cysigyr::Quatf, "cysigyr.Quatf");
 CYSIGYR_DECLARE_TYPE_NAME(cysigyr::DVec3, "cysigyr.DVec3");
 CYSIGYR_DECLARE_TYPE_NAME(void*, "ptr");
 CYSIGYR_DECLARE_TYPE_NAME(const void*, "const_ptr");
+
+namespace cysigyr {
+namespace detail {
+
+/// "cysokl.Vector<" + canonical name of T + ">", built at compile time.
+template <typename T>
+struct VectorTypeName {
+    static constexpr std::string_view kPrefix{"cysokl.Vector<"};
+    static constexpr std::string_view kElement = canonicalTypeName<T>();
+    static constexpr usize kSize = kPrefix.size() + kElement.size() + 1;
+
+    static constexpr std::array<char, kSize> build() noexcept {
+        std::array<char, kSize> out{};
+        usize at = 0;
+        for (const char c : kPrefix) {
+            out[at++] = c;
+        }
+        for (const char c : kElement) {
+            out[at++] = c;
+        }
+        out[at] = '>';
+        return out;
+    }
+
+    static constexpr std::array<char, kSize> kChars = build();
+};
+
+} // namespace detail
+
+/// cysokl::Vector<T> (any element with a canonical name) is named "cysokl.Vector<element>", e.g.
+/// "cysokl.Vector<f32>": a field of that type can be reflected without declaring each instantiation.
+template <typename T>
+    requires HasCanonicalTypeName<T>
+struct TypeNameTrait<cysokl::SmallVector<T, 0, cysokl::GlobalAllocator>> {
+    static constexpr bool kDefined = true;
+    static constexpr std::string_view name{detail::VectorTypeName<T>::kChars.data(), detail::VectorTypeName<T>::kSize};
+};
+
+} // namespace cysigyr
 
 template <>
 struct std::hash<cysigyr::TypeId> {

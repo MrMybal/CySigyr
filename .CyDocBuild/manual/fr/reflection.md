@@ -5,7 +5,7 @@ description: Déclarer des types canoniques et accéder correctement à leurs me
 section: API publique
 parent: architecture
 order: 30
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Déclarer les membres {#declarations}
@@ -33,6 +33,10 @@ CYSIGYR_REFLECT(Health, "game.Health") {
 ```
 
 Les identifiants de champs sont explicites et doivent rester stables pour les schémas persistés. Les paramètres par défaut des méthodes sont enregistrés avec un indice commençant à zéro. Utilisez `CYSIGYR_EDITOR_META(...)` pour les métadonnées d’éditeur et `CYSIGYR_SERIALIZATION_META(...)` pour celles de sérialisation afin que les profils allégés puissent les éliminer.
+
+## Registre global {#global-registry}
+
+Le programme possède le registre global : les déclarations `CYSIGYR_REFLECT` ne remplissent rien avant `main` et attendent dans une liste. Un `cysigyr::GlobalRegistryScope` au début de `main` installe un registre, y inscrit toutes les déclarations et libère tout à la fin de `main`. Un hôte peut faire de même à la main : créer un `TypeRegistry`, appeler `TypeRegistry::installGlobal(&registry)` puis `registry.registerStaticDeclarations()`. `TypeRegistry::global()` arrête le programme si aucun registre n’est installé. Les déclarations sont inscrites triées par nom canonique puis par module : l’ordre d’édition de liens ne change pas le résultat.
 
 ## Accéder et invoquer {#dispatch}
 

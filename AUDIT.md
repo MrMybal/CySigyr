@@ -247,3 +247,18 @@ Le reste du coût vient du verrou partagé, de la copie du `shared_ptr` qui gard
 - `cysigyr_variant_t::kind` est un `int32_t`, et quatre nouveaux kinds existent.
 - Nouveau callback virtuel `IModuleLifecycleListener::onTypeUnregistered` (implémentation par défaut fournie).
 - Une configuration `CYSIGYR_WITH_*` incohérente entre Core et un consommateur produit désormais une erreur d'édition de liens.
+
+## 7. Suivi : fiche Cyngine (2026-12-04)
+
+La fiche de mise à jour du moteur (`CyngineCore/docs/libraries/handoff/CySigyr.md`) a modifié deux points
+touchés par cet audit ; le détail est dans `VERSION.md` (Unreleased) et `docs/BuildManifest.md`.
+
+- **1.3** : les enregistreurs statiques ne remplissent plus le registre avant `main`. Ils s'inscrivent dans une
+  liste (`detail::StaticDeclaration`) et gardent leur état sous la forme `registeredIn` / `refusedBy` ;
+  `Audit_1_3_RegistrarDoesNotRemoveForeignType` vérifie cette forme. La garantie de l'audit est conservée : une
+  déclaration ne retire que le type qu'elle a inscrit, et seulement tant que son module le possède.
+- **O3** (prototype par `TypeBuilder`) : le prototype sert désormais aussi au décalage de tout champ qui n'est pas
+  derrière une base virtuelle, plus seulement pour les types « standard-layout ».
+- Nouveau : le registre global n'est plus un singleton créé au premier appel ; `cysigyr_global_registry()` rend
+  NULL tant que l'hôte n'en a pas installé un. Les tampons par fil de l'ABI C se libèrent par
+  `cysigyr_release_thread_buffers()`.
