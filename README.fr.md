@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>CySigyr</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.2.0</strong></a><br><strong>EN DÉVELOPPEMENT</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.2.1</strong></a><br><strong>EN DÉVELOPPEMENT</strong></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 Réflexion C++20 et contrat de scripting indépendant des langages pour les développeurs de moteurs, d’éditeurs et de plugins de l’écosystème Cyngine. Décrivez vos types C++ une fois, puis inspectez leurs champs, invoquez leurs méthodes, connectez leurs signaux et exportez leurs schémas avec les mêmes métadonnées.
 
-> **EN DÉVELOPPEMENT · 0.2.0**
+> **EN DÉVELOPPEMENT · 0.2.1**
 >
 > Les sources comprennent des changements postérieurs à la version initiale. Consultez les [notes de version](VERSION.fr.md) et les [limites documentées](Documentation/Documentation.html#/fr/troubleshooting/limitations) avant l’intégration.
 

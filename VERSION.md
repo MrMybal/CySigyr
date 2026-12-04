@@ -1,8 +1,18 @@
 # CySigyr Version History
 
-Current library version: **0.2.0**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
+Current library version: **0.2.1**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
 
 ## Unreleased
+
+Dependency update (2026-12-04), 0.2.1: no interface, ABI or behaviour change (ABI epoch 2, same schema hashes).
+
+- Validated against CySkalyr 0.12.0 (`a1414a456c77c6c38cd94f8012d2d67cb36ef8bf`) from its official prefixes. CySkalyr
+  0.12.0 changes no result of 0.11 and only adds header types; `CYSIGYR_WITH_CYSKALYR` still asks for any
+  `CySkalyr` package (no pinned version). CySigyr's sources are unchanged.
+- Also validated against CySokl `a2a6c2db879d62883dbf362215f814ddb6dfc73e` (0.3.1), CyKive
+  `2c1022517d804381c9630a2db93916f80431790f` (0.4.1), CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4`
+  (0.1.1).
+- The manual's overview and `cydoc.config.json` give the current version (they still said 0.1.0).
 
 CyBryd script contract additions (2026-12-04), ABI epoch 2. Nothing below changes behaviour for code that does not use
 it, but binary compatibility with 0.1 is broken: **rebuild every plugin and module against the 0.2 headers.**

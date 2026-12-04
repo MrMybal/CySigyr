@@ -96,7 +96,7 @@ using namespace cysigyr;
 
 CYSIGYR_TEST(VersionAndAbiSizes) {
     CYSIGYR_CHECK(linkedVersion() == kCySigyrVersion);
-    CYSIGYR_CHECK(std::string_view(versionString()) == "0.2.0");
+    CYSIGYR_CHECK(std::string_view(versionString()) == "0.2.1");
     static_assert(sizeof(Variant) == 32);
     static_assert(alignof(Variant) == 8);
     static_assert(sizeof(AnyView) == 16);

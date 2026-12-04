@@ -4,14 +4,14 @@ title: CySigyr
 description: Réflexion et contrats de scripting pour les applications et plugins C++20.
 section: Guide
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 previous:
 next: quickstart
 ---
 
 ## Décrire une fois, exploiter partout {#purpose}
 
-CySigyr 0.1.0 fournit des métadonnées de réflexion et un contrat de scripting indépendant des langages pour l’écosystème Cyngine. Utilisez-le pour exposer des champs C++ dans un éditeur, invoquer des méthodes dynamiquement, connecter des signaux ou exporter un schéma destiné aux outils externes.
+CySigyr 0.2.1 fournit des métadonnées de réflexion et un contrat de scripting indépendant des langages pour l’écosystème Cyngine. Utilisez-le pour exposer des champs C++ dans un éditeur, invoquer des méthodes dynamiquement, connecter des signaux ou exporter un schéma destiné aux outils externes.
 
 L’application enregistre des noms canoniques de types et leurs membres publics. `TypeRegistry` résout ces descriptions ; `Variant` transporte les valeurs et `AnyView` / `AnyMutView` désignent des objets existants. Ces vues ne prolongent pas la durée de vie des objets.
 

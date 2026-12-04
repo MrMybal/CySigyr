@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>CySigyr</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.2.0</strong></a><br><strong>IN DEVELOPMENT</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.2.1</strong></a><br><strong>IN DEVELOPMENT</strong></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 C++20 reflection and a language-independent scripting contract for engine, editor and plugin developers in the Cyngine ecosystem. Describe C++ types once, then inspect fields, invoke methods, connect signals and export schemas through the same metadata.
 
-> **IN DEVELOPMENT · 0.2.0**
+> **IN DEVELOPMENT · 0.2.1**
 >
 > The source tree includes changes after the initial version. Read the [version notes](VERSION.md) and [documented limitations](Documentation/Documentation.html#/en/troubleshooting/limitations) before integrating it.
 

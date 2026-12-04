@@ -4,14 +4,14 @@ title: CySigyr
 description: Reflection and scripting contracts for C++20 applications and plugins.
 section: Guide
 order: 0
-revision: 1
+revision: 2
 previous:
 next: quickstart
 ---
 
 ## Describe once, consume everywhere {#purpose}
 
-CySigyr 0.1.0 provides reflection metadata and a language-independent scripting contract for the Cyngine ecosystem. Use it to expose C++ fields in an editor, invoke methods dynamically, connect signals or export a schema for external tools.
+CySigyr 0.2.1 provides reflection metadata and a language-independent scripting contract for the Cyngine ecosystem. Use it to expose C++ fields in an editor, invoke methods dynamically, connect signals or export a schema for external tools.
 
 An application registers canonical type names and their public members. `TypeRegistry` resolves those descriptions; `Variant` transports values and `AnyView` / `AnyMutView` refer to existing objects. These views do not extend an object's lifetime.
 
