@@ -11,7 +11,7 @@ mêmes empreintes de schéma).
   0.12.0 ne change aucun résultat de 0.11 et n’ajoute que des types dans ses en-têtes ; `CYSIGYR_WITH_CYSKALYR`
   demande toujours un paquet `CySkalyr` sans version figée. Les sources de CySigyr ne changent pas.
 - Validé aussi avec CySokl `a2a6c2db879d62883dbf362215f814ddb6dfc73e` (0.3.1), CyKive
-  `2c1022517d804381c9630a2db93916f80431790f` (0.4.1), CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4`
+  `66360a64f3577ac2f4da02e3fe56f77870a0cf01` (0.5.0), CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4`
   (0.1.1).
 - La page d’accueil du manuel et `cydoc.config.json` donnent la version courante (elles indiquaient encore 0.1.0).
 

@@ -10,7 +10,7 @@ Dependency update (2026-12-04), 0.2.1: no interface, ABI or behaviour change (AB
   0.12.0 changes no result of 0.11 and only adds header types; `CYSIGYR_WITH_CYSKALYR` still asks for any
   `CySkalyr` package (no pinned version). CySigyr's sources are unchanged.
 - Also validated against CySokl `a2a6c2db879d62883dbf362215f814ddb6dfc73e` (0.3.1), CyKive
-  `2c1022517d804381c9630a2db93916f80431790f` (0.4.1), CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4`
+  `66360a64f3577ac2f4da02e3fe56f77870a0cf01` (0.5.0), CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4`
   (0.1.1).
 - The manual's overview and `cydoc.config.json` give the current version (they still said 0.1.0).
 
