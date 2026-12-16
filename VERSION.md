@@ -1,8 +1,24 @@
 # CySigyr Version History
 
-Current library version: **0.2.1**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
+Current library version: **0.2.2**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
 
 ## Unreleased
+
+Cyngine second handoff (2026-12-16), 0.2.2: an addition, no ABI change (ABI epoch 2, same schema hashes for existing
+registries). Reported by Cyngine (fiche of 2026-12-13), found with CyBryd.
+
+- **Methods that can refuse.** A bound method may return `cysokl::Status` or `cysokl::Result<T>` (including
+  `Result<void>`); before, such a method could not be bound at all. `invoke` gives the caller a void `Variant` or the
+  `T`, and a failed status is the failure of the call, which a script language raises as an error of the script: a
+  host function can now refuse what a script asks. `MethodMeta::returnTypeId`, `returnCallable` and the container
+  declaration name what the caller receives (`void` for `Status`, `T` for `Result<T>`). `detail::MethodReturnTraits`
+  in `reflect/TypeBuilder.h`. Test: `cysigyr_method_result` (`tests/MethodResultRegression.cpp`, 3 cases).
+- **Trace default.** When `CYSIGYR_TRACE_ENABLED` is not defined (sources compiled by a host's own build), the sources
+  follow `CYINSIGHTLIB_ENABLED`, like CySokl, CySkalyr and CyKive (`src/core/Trace.h`). The CMake build still defines
+  it from `CYSIGYR_TRACE`. Test: `cysigyr_trace_follows_cyinsight` (and `_on` with tracing), compile-time checks.
+- Validated against CySokl `19bd887ec65737ec11f04e8d43023dd9dc9494b7` (0.4.0), CySkalyr
+  `87ec6dd4d0ba06aa3166f7659ae8d1923395a54b` (0.12.1), CyKive `e0543b77a3b23e460168c22264fe17bc267e7062` (0.5.0),
+  CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4` (0.1.1).
 
 Dependency update (2026-12-04), 0.2.1: no interface, ABI or behaviour change (ABI epoch 2, same schema hashes).
 

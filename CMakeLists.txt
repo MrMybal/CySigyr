@@ -471,6 +471,22 @@ if(CYSIGYR_BUILD_TESTS)
     add_test(NAME cysigyr_trace_disabled COMMAND cysigyr_trace_disabled)
     cysigyr_configure_test_env(cysigyr_trace_disabled)
 
+    # 0.2.2: with CYSIGYR_TRACE_ENABLED not defined, the sources follow CYINSIGHTLIB_ENABLED (checked at compile time).
+    add_executable(cysigyr_trace_follows_cyinsight tests/TraceFollowsCyInsight.cpp)
+    cysigyr_apply_compiler_flags(cysigyr_trace_follows_cyinsight)
+    target_compile_definitions(cysigyr_trace_follows_cyinsight PRIVATE CYINSIGHTLIB_ENABLED=0 CYSIGYR_TEST_EXPECT_TRACE=0)
+    add_test(NAME cysigyr_trace_follows_cyinsight COMMAND cysigyr_trace_follows_cyinsight)
+    cysigyr_configure_test_env(cysigyr_trace_follows_cyinsight)
+    if(CYSIGYR_TRACE_ACTIVE)
+        add_executable(cysigyr_trace_follows_cyinsight_on tests/TraceFollowsCyInsight.cpp)
+        cysigyr_apply_compiler_flags(cysigyr_trace_follows_cyinsight_on)
+        target_compile_definitions(cysigyr_trace_follows_cyinsight_on PRIVATE CYSIGYR_TEST_EXPECT_TRACE=1)
+        target_link_libraries(cysigyr_trace_follows_cyinsight_on PRIVATE CyInsightLib::CyInsightLib)
+        add_test(NAME cysigyr_trace_follows_cyinsight_on COMMAND cysigyr_trace_follows_cyinsight_on)
+        cysigyr_configure_test_env(cysigyr_trace_follows_cyinsight_on)
+        cysigyr_deploy_trace_runtime(cysigyr_trace_follows_cyinsight_on)
+    endif()
+
     # Dedicated Compile-Out OFF Proof: linked ONLY to CySigyr::Headers (ZERO CySigyr::Core linkage!)
     add_executable(cysigyr_compile_out_off_test tests/CompileOutOffTest.cpp)
     cysigyr_apply_compiler_flags(cysigyr_compile_out_off_test)
@@ -497,6 +513,8 @@ if(CYSIGYR_BUILD_TESTS)
         cysigyr_add_test(cysigyr_module_name_regression tests/ModuleNameRegression.cpp)
         target_compile_definitions(cysigyr_module_name_regression PRIVATE
             "CYSIGYR_CURRENT_MODULE_NAME=\"tests.named_module\"")
+        # 0.2.2: a method that returns cysokl::Status / cysokl::Result<T> gives the caller nothing / a T, or fails.
+        cysigyr_add_test(cysigyr_method_result tests/MethodResultRegression.cpp)
 
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             cysigyr_add_test(cysigyr_script_contract_regression tests/ScriptContractRegression.cpp)

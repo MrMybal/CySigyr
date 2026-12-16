@@ -1,8 +1,26 @@
 # Historique des versions de CySigyr
 
-Version actuelle de la bibliothèque : **0.2.1**, **en développement** (tout ce qui suit 0.1.0 figure dans la rubrique Non publié). [English](VERSION.md).
+Version actuelle de la bibliothèque : **0.2.2**, **en développement** (tout ce qui suit 0.1.0 figure dans la rubrique Non publié). [English](VERSION.md).
 
 ## Non publié
+
+Deuxième envoi de Cyngine (2026-12-16), 0.2.2 : un ajout, sans changement d’ABI (époque ABI 2, mêmes empreintes de
+schéma pour les registres existants). Signalé par Cyngine (fiche du 2026-12-13), trouvé avec CyBryd.
+
+- **Méthodes qui peuvent refuser.** Une méthode liée peut renvoyer `cysokl::Status` ou `cysokl::Result<T>` (y compris
+  `Result<void>`) ; avant, une telle méthode ne pouvait pas être décrite du tout. `invoke` donne à l’appelant un
+  `Variant` vide ou le `T`, et un statut en échec est l’échec de l’appel, qu’un langage de script lève comme une erreur
+  du script : une fonction de l’hôte peut désormais refuser ce qu’un script lui demande. `MethodMeta::returnTypeId`,
+  `returnCallable` et la déclaration des conteneurs désignent ce que reçoit l’appelant (`void` pour `Status`, `T` pour
+  `Result<T>`). `detail::MethodReturnTraits` dans `reflect/TypeBuilder.h`. Test : `cysigyr_method_result`
+  (`tests/MethodResultRegression.cpp`, 3 cas).
+- **Trace par défaut.** Quand `CYSIGYR_TRACE_ENABLED` n’est pas défini (sources compilées par la construction d’un
+  hôte), les sources suivent `CYINSIGHTLIB_ENABLED`, comme CySokl, CySkalyr et CyKive (`src/core/Trace.h`). La
+  construction CMake le définit toujours d’après `CYSIGYR_TRACE`. Test : `cysigyr_trace_follows_cyinsight` (et `_on`
+  avec la trace), vérifications à la compilation.
+- Validé avec CySokl `19bd887ec65737ec11f04e8d43023dd9dc9494b7` (0.4.0), CySkalyr
+  `87ec6dd4d0ba06aa3166f7659ae8d1923395a54b` (0.12.1), CyKive `e0543b77a3b23e460168c22264fe17bc267e7062` (0.5.0),
+  CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4` (0.1.1).
 
 Mise à jour des dépendances (2026-12-04), 0.2.1 : aucun changement d’interface, d’ABI ni de comportement (époque ABI 2,
 mêmes empreintes de schéma).

@@ -1,6 +1,6 @@
 # Consumer Handoff — CyngineCore, CyngineEditor, CyngineBuild & External Scripting Plugins
 
-Contract offered by **CySigyr 0.2.1** to all downstream Cyngine layers and future external scripting plugins. Everything described here is implemented, validated (see [Validation.md](Validation.md)), and installed by `cmake --install <build> --prefix <prefix>`.
+Contract offered by **CySigyr 0.2.2** to all downstream Cyngine layers and future external scripting plugins. Everything described here is implemented, validated (see [Validation.md](Validation.md)), and installed by `cmake --install <build> --prefix <prefix>`.
 
 ---
 

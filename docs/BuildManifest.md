@@ -49,7 +49,7 @@ Test tier on Windows and Linux, tests passing.
 | `CYSIGYR_ENABLED` | every user | Default 1. 0 compiles every `CYSIGYR_REFLECT` away (headers only, no runtime). |
 | `CYSIGYR_WITH_EDITOR_META`, `CYSIGYR_WITH_SCRIPT_BINDINGS`, `CYSIGYR_WITH_SERIALIZATION_META` | CySigyr and every user, same value everywhere | Default 1. A mismatch between objects is a link error (`#pragma detect_mismatch`, MSVC / clang-cl). |
 | `CYSIGYR_WITH_CYSKALYR=1`, `CYSIGYR_WITH_CYKIVE=1` | every user | Optional integrations (definition only; link CySkalyr / CyKive). |
-| `CYSIGYR_TRACE_ENABLED` | CySigyr sources, optional | Default 0. 1 instruments the `.cpp` files with CyInsightLib 0.1.1 (`src/core/Trace.h`); they then need the SDK headers and the application's shared `CyInsightLib::CyInsightLib` runtime. Public headers never read it: objects built with and without it link together. |
+| `CYSIGYR_TRACE_ENABLED` | CySigyr sources, optional | When not defined, follows `CYINSIGHTLIB_ENABLED` (0 when neither is defined). 1 instruments the `.cpp` files with CyInsightLib 0.1.1 (`src/core/Trace.h`); they then need the SDK headers and the application's shared `CyInsightLib::CyInsightLib` runtime. Public headers never read it: objects built with and without it link together. |
 | `CYSIGYR_CURRENT_MODULE_NAME` | per module, optional | A string literal, e.g. `"game.plugin"`. The module of every plain `CYSIGYR_REFLECT` / `CYSIGYR_REFLECT_ENUM` of the translation unit (`ModuleId::fromName` of it); without it, `cysigyr.default`. Set it per plugin so that `TypeRegistry::unregisterModule` removes that plugin's types alone. `CYSIGYR_REFLECT_IN_MODULE` overrides it for one declaration. |
 
 CySigyr follows CySokl for assertions and sets no `CYSIGYR_HAS_...` definition. Its trace macros
@@ -130,11 +130,13 @@ One executable per suite.
 | `cysigyr_field_offset_regression` | `tests/FieldOffsetRegression.cpp` (replaces global `operator new`) |
 | `cysigyr_static_declaration_regression` | `tests/StaticDeclarationRegression.cpp` (replaces global `operator new`; no auto-registered test cases, so that nothing allocates before `main`; in a Windows DLL build the DLL keeps its own `operator new`, so the "nothing left after a registry" count is checked by the static build only) |
 | `cysigyr_static_order_ab`, `cysigyr_static_order_ba` | `tests/static_order/*.cpp`, the same three sources in opposite link orders |
+| `cysigyr_method_result` | `tests/MethodResultRegression.cpp`: methods that return `cysokl::Status` / `cysokl::Result<T>` |
 | `cysigyr_module_name_regression` | `tests/ModuleNameRegression.cpp`, with `CYSIGYR_CURRENT_MODULE_NAME="tests.named_module"` |
 | `cysigyr_script_contract_regression` | `tests/ScriptContractRegression.cpp` (script bindings) |
 | `cysigyr_script_extensions_regression` | `tests/ScriptExtensionsRegression.cpp` (script bindings): execution contexts, runtime callables, diagnostic ranges, asynchronous debugging with `ScriptDebugGate` |
 | `cysigyr_callable_container_regression` | `tests/CallableAndContainerRegression.cpp` (replaces global `operator new`): `ScriptCallable` / `ScriptFunction`, `const T&` binding, container types (`MapOps`, `BoxingOps`), script attributes |
 | `cysigyr_stripped_modes_test` | `tests/StrippedModesTest.cpp` plus the Core sources, compiled with every `CYSIGYR_WITH_*` at 0 |
+| `cysigyr_trace_follows_cyinsight` (`_on` with tracing) | `tests/TraceFollowsCyInsight.cpp`, without `CYSIGYR_TRACE_ENABLED`: compile-time check that the sources follow `CYINSIGHTLIB_ENABLED` |
 | `cysigyr_compile_out_off_test` | `tests/CompileOutOffTest.cpp`, `CYSIGYR_ENABLED=0`, headers only |
 | `cysigyr_schema_and_cabi_regression` | `tests/SchemaAndCAbiRegression.cpp` + `tests/CAbiPureCTest.c` (C11; callables and script host from C) |
 | `cysigyr_audit_regression` | `tests/AuditRegression.cpp` |

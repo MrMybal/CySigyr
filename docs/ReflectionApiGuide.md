@@ -138,6 +138,20 @@ struct EventSource {
 `ParamMeta::callable` and `MethodMeta::returnCallable` describe `ScriptFunction` signatures. Calling a
 `ScriptFunction` returns `cysokl::Result<R>`: `InvalidState` once the script that created it has gone.
 
+## Methods that can refuse (0.2.2)
+
+```cpp
+struct Tank {
+    cysokl::Result<int> take(int amount);   // the caller receives an int, or the call fails
+    cysokl::Status fill(int amount);        // the caller receives nothing, or the call fails
+};
+```
+
+A bound method may return `cysokl::Status` or `cysokl::Result<T>` (including `Result<void>`). `invoke` gives the
+caller a void `Variant` or the `T`, never the `Result`; a failed status is returned as the failure of the call, so a
+script host raises it as an error of the script. `MethodMeta::returnTypeId`, `returnCallable` and the container
+declaration describe what the caller receives (`void` for `Status`, `T` for `Result<T>`).
+
 ## Script attributes (0.2)
 
 ```cpp

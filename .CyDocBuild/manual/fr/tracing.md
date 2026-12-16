@@ -39,7 +39,7 @@ target_link_libraries(app PRIVATE CySigyr::CySigyr CyInsightLib::CyInsightLib)
 
 Déployez la DLL ou l’objet partagé du runtime à côté de l’application. Un runtime récupéré par CySigyr est installé avec CySigyr quand `CYSIGYR_INSTALL` est active ; celui fourni par le parent reste à la charge du parent. Conservez sa notice MIT dans votre distribution.
 
-Un moteur qui compile lui-même les sources de CySigyr (voir `docs/BuildManifest.md`) leur donne la définition `CYSIGYR_TRACE_ENABLED=1` et lie le runtime partagé. Sans cette définition, les sources sont compilées sans traçage.
+Un moteur qui compile lui-même les sources de CySigyr (voir `docs/BuildManifest.md`) leur donne la définition `CYSIGYR_TRACE_ENABLED=1` et lie le runtime partagé. Sans cette définition, les sources suivent `CYINSIGHTLIB_ENABLED` quand la construction la définit (comme CySokl), et sont compilées sans traçage sinon.
 
 ## Démarrer une capture {#session}
 

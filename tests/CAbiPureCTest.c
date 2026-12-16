@@ -198,7 +198,7 @@ static int run_c_script_host_tests(cysigyr_registry_t* reg) {
 
 int cysigyr_run_pure_c11_cabi_tests(void) {
     const char* ver = cysigyr_version_string();
-    if (ver == NULL || strcmp(ver, "0.2.1") != 0) {
+    if (ver == NULL || strcmp(ver, "0.2.2") != 0) {
         fprintf(stderr, "C11 test FAIL: version mismatch\n");
         return 1;
     }

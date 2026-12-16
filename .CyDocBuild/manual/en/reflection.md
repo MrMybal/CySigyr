@@ -73,6 +73,8 @@ Prefer registry dispatch for inherited members. Calling a cached `FieldMeta` or 
 
 Methods can take and return `cysigyr::ScriptFunction<R(Args...)>`; `ParamMeta::callable` and `MethodMeta::returnCallable` describe the signature and the schema exports it. `const T&` parameters of boxed types bind to the argument's storage or pointer view without a copy. See [callables](doc:scripting#callables).
 
+A method may return `cysokl::Status` or `cysokl::Result<T>` (0.2.2): the caller of `invoke` receives nothing (a void `Variant`) or the `T`, and a failed status is the failure of the call itself, which a script language raises as an error of the script. `MethodMeta::returnTypeId` names what the caller receives: `void` for `Status` and `Result<void>`, `T` for `Result<T>`.
+
 `cysokl::Vector<T>` and `cysokl::HashMap<K, V>` fields, parameters and return types are reflected as containers: `FieldMeta::sequence` (`SequenceOps`) and `FieldMeta::map` (`MapOps`: lookup by `Variant` key, insert or assign, erase, clear, visit without allocating). Each container type used by a module is also registered as a synthetic `TypeMeta` named `cysokl.Vector<T>` or `cysokl.HashMap<K,V>`, with `TypeFlags::Sequence` or `TypeFlags::Map`. Every reflected type has `TypeMeta::boxCopy` / `boxMove` to copy or move an instance into a `Variant`.
 
 `scriptAttribute(key, value)` on type, field, method, signal and enum builders records script-facing names and deprecations (`cysigyr::script_attr::kName`, `kLibrary`, `kHidden`, `kDeprecated`, `kDeprecatedSince`, `kDeprecatedReplacement`). They exist only with script bindings and appear as `"scriptAttributes"` in the schema. `TypeFlags::Namespace` marks a type that only groups static functions.

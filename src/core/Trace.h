@@ -3,6 +3,11 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
 
+// Not defined (sources compiled by a host's own build): follow CYINSIGHTLIB_ENABLED, like the other Cy* libraries.
+#if !defined(CYSIGYR_TRACE_ENABLED) && defined(CYINSIGHTLIB_ENABLED)
+#define CYSIGYR_TRACE_ENABLED CYINSIGHTLIB_ENABLED
+#endif
+
 #if defined(CYSIGYR_TRACE_ENABLED) && CYSIGYR_TRACE_ENABLED
 #define CYSIGYR_DETAIL_TRACE_ON 1
 #include <CyInsightLib/Macros.hpp>

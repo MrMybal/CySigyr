@@ -20,6 +20,7 @@
 #include "cysigyr/reflect/TypeRegistry.h"
 #include "cysokl/containers/HashMap.h"
 #include "cysokl/memory/AlignedAlloc.h"
+#include "cysokl/types/Status.h"
 
 #include <array>
 #include <initializer_list>
@@ -494,6 +495,48 @@ void populateParams(cysokl::SmallVector<ParamMeta, 8>& out, std::initializer_lis
     (declareContainer<std::tuple_element_t<I, TupleT>, ModuleHash>(), ...);
 }
 
+// A method may fail: one that returns cysokl::Status or cysokl::Result<T> gives its caller nothing or a T, and its
+// failure is the failure of the call, which a script language raises as an error of the script. This is how a host
+// function refuses what a script asks of it.
+template <typename R>
+struct MethodReturnTraits {
+    using Value = R;
+    static constexpr bool kFallible = false;
+};
+template <>
+struct MethodReturnTraits<cysokl::Status> {
+    using Value = void;
+    static constexpr bool kFallible = true;
+};
+template <typename T>
+struct MethodReturnTraits<cysokl::Result<T>> {
+    using Value = T;
+    static constexpr bool kFallible = true;
+};
+
+/// What a method returned, as the thunk gives it back: its value, nothing, or its failure.
+template <typename R>
+cysokl::Result<Variant> methodReturned(R&& returned) noexcept {
+    using Bare = std::remove_cvref_t<R>;
+    if constexpr (std::is_same_v<Bare, cysokl::Status>) {
+        if (returned.failed()) {
+            return cysokl::Status(returned);
+        }
+        return Variant::makeVoid();
+    } else if constexpr (MethodReturnTraits<Bare>::kFallible) {
+        if (!returned.ok()) {
+            return returned.status();
+        }
+        if constexpr (std::is_void_v<typename MethodReturnTraits<Bare>::Value>) {
+            return Variant::makeVoid();
+        } else {
+            return Variant::fromValue(std::forward<R>(returned).value());
+        }
+    } else {
+        return Variant::fromValue(std::forward<R>(returned));
+    }
+}
+
 template <auto MethodPtr, typename Traits, usize... I>
 cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
                                               [[maybe_unused]] cysokl::Span<const Variant> args,
@@ -513,7 +556,7 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
             MethodPtr(std::get<I>(bound.args()).get()...);
             return Variant::makeVoid();
         } else {
-            return Variant::fromValue(MethodPtr(std::get<I>(bound.args()).get()...));
+            return methodReturned(MethodPtr(std::get<I>(bound.args()).get()...));
         }
     } else {
         using ClassT = typename Traits::Class;
@@ -526,7 +569,7 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
                 (obj->*MethodPtr)(std::get<I>(bound.args()).get()...);
                 return Variant::makeVoid();
             } else {
-                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
+                return methodReturned((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
             }
         } else {
             auto* obj = static_cast<ClassT*>(instance.rawPtr());
@@ -534,7 +577,7 @@ cysokl::Result<Variant> invokeMethodThunkImpl(AnyMutView instance,
                 (obj->*MethodPtr)(std::get<I>(bound.args()).get()...);
                 return Variant::makeVoid();
             } else {
-                return Variant::fromValue((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
+                return methodReturned((obj->*MethodPtr)(std::get<I>(bound.args()).get()...));
             }
         }
     }
@@ -853,7 +896,9 @@ public:
         mm.name = std::string(name);
         mm.id = MethodId::fromName(name);
         mm.ownerTypeId = meta_.id;
-        mm.returnTypeId = TypeId::of<std::remove_cvref_t<typename Traits::Return>>();
+        // What the caller receives: nothing for a Status, T for a Result<T>, the return type otherwise.
+        using Returned = typename detail::MethodReturnTraits<typename Traits::Return>::Value;
+        mm.returnTypeId = TypeId::of<std::remove_cvref_t<Returned>>();
         if constexpr (Traits::kIsStatic) {
             mm.flags |= MethodFlags::Static;
         }
@@ -862,8 +907,8 @@ public:
         }
         detail::populateParams<typename Traits::ArgsTuple, ModuleHash>(mm.params, paramNames,
                                                            std::make_index_sequence<Traits::kArity>{});
-        mm.returnCallable = detail::callableSignatureOf<typename Traits::Return>();
-        detail::declareContainer<typename Traits::Return, ModuleHash>();
+        mm.returnCallable = detail::callableSignatureOf<Returned>();
+        detail::declareContainer<Returned, ModuleHash>();
         mm.thunk = detail::makeMethodThunk<MethodPtr>();
 
         meta_.methods.push_back(std::move(mm));
