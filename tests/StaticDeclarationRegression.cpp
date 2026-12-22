@@ -218,15 +218,19 @@ void ModuleRemovedThenReadded() {
     CYSIGYR_CHECK(registry.registerStaticDeclarations() == loserTypes);
     CYSIGYR_CHECK(registry.typeCount() == 3 && registry.enumCount() == 1);
 
-    // Removing the winning module frees the name. Re-adding it applies the sorted order again: the lower module id
-    // takes the name back and the other module's duplicate is refused again, whatever happened in between.
+    // Removing the winning module frees the name: the other module's duplicate, refused until now, takes it at
+    // once. Re-adding the winner brings back its other types; its own duplicate is the refused one now.
     const usize winnerTypes = registry.unregisterModule(winner);
     CYSIGYR_CHECK(winnerTypes >= 2);
-    CYSIGYR_CHECK(registry.findType("decl.Dup") == nullptr);
-    CYSIGYR_CHECK(registry.registerStaticDeclarations() == winnerTypes);
     const TypeMeta* dup = registry.findType("decl.Dup");
     CYSIGYR_REQUIRE(dup != nullptr);
-    CYSIGYR_CHECK(dup->moduleId == winner);
+    CYSIGYR_CHECK(dup->moduleId == loser);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
+    CYSIGYR_CHECK(registry.registerStaticDeclarations() == winnerTypes - 1);
+    dup = registry.findType("decl.Dup");
+    CYSIGYR_REQUIRE(dup != nullptr);
+    CYSIGYR_CHECK(dup->moduleId == loser);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().size() == 1);
     CYSIGYR_CHECK(registry.typeCount() == 3 && registry.enumCount() == 1);
 
     // clear() empties the registry and its failure list, and makes every declaration registrable again.

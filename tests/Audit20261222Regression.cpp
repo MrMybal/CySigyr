@@ -422,6 +422,166 @@ CYSIGYR_TEST(B2_EveryRuntimeEndsWithTheHostsSettings) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------
+// B3: hot reload, the new version loaded before the old one leaves: its types were gone afterwards
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// Three C++ types declared under one canonical name: three versions of a module, or three modules.
+struct A22PlugV1 {
+    i32 one = 1;
+};
+struct A22PlugV2 {
+    i32 one = 1;
+    i32 two = 2;
+};
+struct A22PlugV3 {
+    i32 three = 3;
+};
+enum class A22ModeV1 : u8 { Off, On };
+enum class A22ModeV2 : u8 { Off, On, Auto };
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22PlugV1, "a22.Plug");
+CYSIGYR_DECLARE_TYPE_NAME(A22PlugV2, "a22.Plug");
+CYSIGYR_DECLARE_TYPE_NAME(A22PlugV3, "a22.Plug");
+CYSIGYR_DECLARE_TYPE_NAME(A22ModeV1, "a22.Mode");
+CYSIGYR_DECLARE_TYPE_NAME(A22ModeV2, "a22.Mode");
+
+namespace {
+
+void describePlugV1(TypeBuilder<A22PlugV1>& type) { type.field<&A22PlugV1::one>("one"); }
+void describePlugV2(TypeBuilder<A22PlugV2>& type) {
+    type.field<&A22PlugV2::one>("one");
+    type.field<&A22PlugV2::two>("two");
+}
+void describePlugV3(TypeBuilder<A22PlugV3>& type) { type.field<&A22PlugV3::three>("three"); }
+void describeModeV1(EnumBuilder<A22ModeV1>& type) { type.value("Off", A22ModeV1::Off).value("On", A22ModeV1::On); }
+void describeModeV2(EnumBuilder<A22ModeV2>& type) {
+    type.value("Off", A22ModeV2::Off).value("On", A22ModeV2::On).value("Auto", A22ModeV2::Auto);
+}
+
+constexpr const char* kPlug = "a22.Plug";
+
+/// What a CYSIGYR_REFLECT of a module makes when the module is loaded, and destroys when it is unloaded.
+template <typename T>
+using A22Loaded = std::unique_ptr<detail::StaticTypeRegistrar<T>>;
+
+template <typename T>
+[[nodiscard]] A22Loaded<T> load(ModuleId module, void (*describe)(TypeBuilder<T>&)) {
+    return std::make_unique<detail::StaticTypeRegistrar<T>>(module, kPlug, describe);
+}
+
+[[nodiscard]] bool plugHas(const TypeRegistry& registry, const char* field) {
+    const TypeMeta* meta = registry.findType(kPlug);
+    return meta != nullptr && meta->findField(field) != nullptr;
+}
+
+/// Records whether the name was free when the removal was announced.
+struct A22RemovalListener final : IModuleLifecycleListener {
+    const TypeRegistry* registry = nullptr;
+    int calls = 0;
+    bool nameWasFree = true;
+
+    void onModuleUnregistered(ModuleId) noexcept override {
+        ++calls;
+        nameWasFree = nameWasFree && registry->findType(kPlug) == nullptr;
+    }
+};
+
+} // namespace
+
+CYSIGYR_TEST(B3_NewVersionTakesOverWhenTheOldOneIsUnloaded) {
+    GlobalRegistryScope scope(GlobalRegistryScope::Declarations::Skip);
+    TypeRegistry& registry = scope.registry();
+    A22RemovalListener listener;
+    listener.registry = &registry;
+    registry.addModuleListener(&listener);
+
+    const ModuleId module = ModuleId::fromName("a22.plug"); // the same module id for both versions
+    auto v1 = load<A22PlugV1>(module, &describePlugV1);
+    auto v2 = load<A22PlugV2>(module, &describePlugV2);
+    CYSIGYR_CHECK(plugHas(registry, "one") && !plugHas(registry, "two")); // the first one there keeps the name
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().size() == 1);
+
+    v1.reset();
+    CYSIGYR_CHECK(plugHas(registry, "two"));
+    CYSIGYR_CHECK(v2->registeredIn == &registry && v2->refusedBy == nullptr);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty()); // the refusal is over
+    CYSIGYR_CHECK(listener.calls == 1 && listener.nameWasFree);   // caches are purged before the name is taken
+
+    v2.reset();
+    CYSIGYR_CHECK(registry.findType(kPlug) == nullptr);
+    registry.removeModuleListener(&listener);
+}
+
+CYSIGYR_TEST(B3_NewVersionTakesOverWhenTheHostUnregistersTheModule) {
+    GlobalRegistryScope scope(GlobalRegistryScope::Declarations::Skip);
+    TypeRegistry& registry = scope.registry();
+    const ModuleId module = ModuleId::fromName("a22.plug");
+    auto v1 = load<A22PlugV1>(module, &describePlugV1);
+    auto mode1 = std::make_unique<detail::StaticEnumRegistrar<A22ModeV1>>(module, "a22.Mode", &describeModeV1);
+    auto v2 = load<A22PlugV2>(module, &describePlugV2);
+    auto mode2 = std::make_unique<detail::StaticEnumRegistrar<A22ModeV2>>(module, "a22.Mode", &describeModeV2);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().size() == 2);
+
+    CYSIGYR_CHECK(registry.unregisterModule(module) == 2);
+    CYSIGYR_CHECK(plugHas(registry, "two"));
+    CYSIGYR_REQUIRE(registry.findEnum("a22.Mode") != nullptr);
+    CYSIGYR_CHECK(registry.findEnum("a22.Mode")->entries.size() == 3);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
+
+    // Then the old version is unloaded for good: it owns nothing any more.
+    v1.reset();
+    mode1.reset();
+    CYSIGYR_CHECK(plugHas(registry, "two") && registry.findEnum("a22.Mode") != nullptr);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
+}
+
+CYSIGYR_TEST(B3_SharedContainerTypeSurvivesTheModuleThatHeldIt) {
+    using Floats = cysokl::Vector<f32>;
+    constexpr u64 kModuleA = 0xA22A;
+    constexpr u64 kModuleB = 0xA22B;
+    GlobalRegistryScope scope(GlobalRegistryScope::Declarations::Skip);
+    TypeRegistry& registry = scope.registry();
+    auto fromA = std::make_unique<detail::StaticContainerRegistrar<Floats, kModuleA>>();
+    auto fromB = std::make_unique<detail::StaticContainerRegistrar<Floats, kModuleB>>();
+    CYSIGYR_REQUIRE(registry.findType<Floats>() != nullptr);
+    CYSIGYR_CHECK(registry.findType<Floats>()->moduleId == ModuleId::fromValue(kModuleA));
+
+    fromA.reset();
+    CYSIGYR_REQUIRE(registry.findType<Floats>() != nullptr);
+    CYSIGYR_CHECK(registry.findType<Floats>()->moduleId == ModuleId::fromValue(kModuleB));
+    CYSIGYR_CHECK(registry.findType<Floats>()->sequence != nullptr);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
+    fromB.reset();
+    CYSIGYR_CHECK(registry.findType<Floats>() == nullptr);
+}
+
+CYSIGYR_TEST(B3_RefusalsFollowTheDeclarationsThatRemain) {
+    GlobalRegistryScope scope(GlobalRegistryScope::Declarations::Skip);
+    TypeRegistry& registry = scope.registry();
+    auto first = load<A22PlugV1>(ModuleId::fromValue(30), &describePlugV1);
+    auto higher = load<A22PlugV2>(ModuleId::fromValue(20), &describePlugV2);
+    auto lower = load<A22PlugV3>(ModuleId::fromValue(10), &describePlugV3);
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().size() == 2);
+
+    // Two candidates: the lower module id takes the name, as in registerStaticDeclarations.
+    CYSIGYR_CHECK(registry.unregisterType(TypeId::fromName(kPlug)));
+    CYSIGYR_CHECK(plugHas(registry, "three"));
+    CYSIGYR_CHECK(higher->refusedBy == &registry && lower->registeredIn == &registry);
+    const auto refused = registry.staticRegistrationFailures();
+    CYSIGYR_CHECK(refused.size() == 1 && refused.front().rfind("a22.Plug: ", 0) == 0);
+    CYSIGYR_CHECK(first->registeredIn == nullptr && first->refusedBy == nullptr);
+
+    // A refused declaration that goes away takes its refusal with it.
+    higher.reset();
+    CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
+    CYSIGYR_CHECK(plugHas(registry, "three"));
+}
+
 int main() {
     const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
     if (gThreadsStuck) {

@@ -54,14 +54,17 @@ struct StaticDeclaration {
     TypeId typeId{};
     bool isEnum = false;
     TypeRegistry* registeredIn = nullptr; ///< The registry that holds the description, if one does.
-    TypeRegistry* refusedBy = nullptr;    ///< The registry that refused it (the failure is recorded there).
+    /// The registry that refused it (the failure is recorded there). It registers it as soon as the type that
+    /// holds the name is removed.
+    TypeRegistry* refusedBy = nullptr;
     StaticDeclaration* next = nullptr;
     StaticDeclaration* previous = nullptr;
 };
 
 /// Adds the declaration to the list and, when a global registry is installed, registers it there.
 CYSIGYR_API void linkStaticDeclaration(StaticDeclaration& declaration) noexcept;
-/// Takes the description out of the registry that holds it, and the declaration out of the list.
+/// Takes the description out of the registry that holds it (a declaration refused because of it takes over: the
+/// newer version of a module, loaded before the old one goes), and the declaration out of the list.
 CYSIGYR_API void unlinkStaticDeclaration(StaticDeclaration& declaration) noexcept;
 } // namespace detail
 
@@ -158,6 +161,12 @@ public:
     [[nodiscard]] CYSIGYR_API cysokl::Status registerType(TypeMeta meta);
     [[nodiscard]] CYSIGYR_API cysokl::Status registerEnum(EnumMeta meta);
 
+    // Each removal ends, once the listeners have been told, by registering the static declarations that were
+    // refused because of what it removed: the newer version of a module, loaded before the old one goes, or
+    // another module that declares the same container type, takes over. Of several candidates the lower module id
+    // wins, as in registerStaticDeclarations; their entries leave staticRegistrationFailures. The declarations
+    // whose descriptions were removed are not registered again by themselves (registerStaticDeclarations does it).
+
     /// Removes a type/enum regardless of its owner and notifies listeners.
     CYSIGYR_API bool unregisterType(TypeId id);
     CYSIGYR_API bool unregisterEnum(TypeId id);
@@ -168,8 +177,7 @@ public:
     CYSIGYR_API bool unregisterEnum(TypeId id, ModuleId ownerModule);
 
     /// Atomically removes every TypeMeta and EnumMeta owned by `moduleId` and notifies listeners.
-    /// Returns total number of types + enums removed. The static declarations whose descriptions were removed
-    /// (or refused because of them) become registrable again (registerStaticDeclarations).
+    /// Returns total number of types + enums removed.
     CYSIGYR_API usize unregisterModule(ModuleId moduleId);
 
     CYSIGYR_API void addModuleListener(IModuleLifecycleListener* listener);
@@ -180,7 +188,8 @@ public:
     CYSIGYR_API void clear();
 
     /// Failed CYSIGYR_REFLECT / CYSIGYR_REFLECT_ENUM static registrations ("name: reason"), e.g. a duplicate
-    /// canonical name registered by two modules (registerStaticDeclarations returns a count, not errors).
+    /// canonical name registered by two modules (registerStaticDeclarations returns a count, not errors). An entry
+    /// goes away with its declaration (module unloaded), or when the declaration is registered after all.
     [[nodiscard]] CYSIGYR_API std::vector<std::string> staticRegistrationFailures() const;
     CYSIGYR_API void recordStaticRegistrationFailure(std::string_view canonicalName, const cysokl::Status& status);
 
@@ -290,7 +299,15 @@ public:
 #endif
 
 private:
+    friend void detail::unlinkStaticDeclaration(detail::StaticDeclaration& declaration) noexcept;
+
     bool removeOne(TypeId id, bool isEnum, bool checkOwner, ModuleId ownerModule);
+
+    /// Registers the declarations this registry refused because of types it no longer has. `freed` (`count` TypeId
+    /// values) is sorted. Called without the lock.
+    void admitRefusedDeclarations(const u64* freed, usize count);
+    /// Removes one entry of `canonicalName` from staticRegistrationFailures_, if there is one.
+    void eraseStaticRegistrationFailure(std::string_view canonicalName) noexcept;
 
     /// Runs `fn(const detail::FlatMemberIndex*)` under the registry lock (nullptr: type not registered, or the
     /// index could not be built). Builds and caches the index on a miss. Defined in TypeRegistry.cpp only.

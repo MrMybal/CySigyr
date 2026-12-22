@@ -58,20 +58,62 @@ bool applyDeclaration(detail::StaticDeclaration& declaration, TypeRegistry& regi
     return false;
 }
 
-/// `registry` dropped descriptions: the declarations that made them, and those it refused because of them (same
-/// TypeId), are free to be registered again. `removed` (`count` TypeId values) is sorted; nullptr means
-/// "everything" (clear()). Allocates nothing.
-void forgetDeclarations(const TypeRegistry& registry, const u64* removed, usize count) noexcept {
+/// `registry` was emptied (clear()): the declarations it held or refused are free to be registered again.
+void forgetAllDeclarations(const TypeRegistry& registry) noexcept {
     const DeclarationsGuard guard;
     for (detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
-        if (d->registeredIn != &registry && d->refusedBy != &registry) {
-            continue;
-        }
-        if (removed == nullptr || std::binary_search(removed, removed + count, d->typeId.value())) {
+        if (d->registeredIn == &registry || d->refusedBy == &registry) {
             d->registeredIn = nullptr;
             d->refusedBy = nullptr;
         }
     }
+}
+
+/// `registry` dropped descriptions: the declarations that made them are free to be registered again. `removed`
+/// (`count` TypeId values) is sorted. Returns how many declarations it refused because of them (same TypeId):
+/// they stay refused until TypeRegistry::admitRefusedDeclarations. Allocates nothing.
+[[nodiscard]] usize forgetDeclarations(const TypeRegistry& registry, const u64* removed, usize count) noexcept {
+    const DeclarationsGuard guard;
+    usize refused = 0;
+    for (detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+        if ((d->registeredIn == &registry || d->refusedBy == &registry) &&
+            std::binary_search(removed, removed + count, d->typeId.value())) {
+            d->registeredIn = nullptr;
+            refused += d->refusedBy == &registry ? 1u : 0u;
+        }
+    }
+    return refused;
+}
+
+/// The declarations `wanted` accepts, in the order they are registered in: by name, then module id. The list's own
+/// order is the order of static initialization, which a linker is free to change, and a duplicate must always be
+/// refused on the same side (the higher module id).
+template <typename Wanted>
+[[nodiscard]] std::vector<detail::StaticDeclaration*> sortedDeclarations(const Wanted& wanted) {
+    std::vector<detail::StaticDeclaration*> out;
+    usize count = 0;
+    {
+        const DeclarationsGuard guard;
+        for (const detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
+            count += wanted(*d) ? 1u : 0u;
+        }
+    }
+    out.reserve(count); // outside the spin lock: may allocate
+    {
+        const DeclarationsGuard guard;
+        for (detail::StaticDeclaration* d = gDeclarations; d != nullptr && out.size() < count; d = d->next) {
+            if (wanted(*d)) {
+                out.push_back(d);
+            }
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const detail::StaticDeclaration* a, const detail::StaticDeclaration* b) {
+        if (a->canonicalName != b->canonicalName) {
+            return a->canonicalName < b->canonicalName;
+        }
+        return a->moduleId.value() < b->moduleId.value();
+    });
+    return out;
 }
 
 using TypeMap = std::unordered_map<TypeId, std::shared_ptr<const TypeMeta>>;
@@ -322,37 +364,38 @@ usize TypeRegistry::registerStaticDeclarations() {
     CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterStaticDeclarations");
     // The list is copied first: registering allocates and takes the registry lock, which the list lock must
     // never wait for.
-    std::vector<detail::StaticDeclaration*> pending;
-    {
-        usize count = 0;
-        {
-            const DeclarationsGuard guard;
-            for (const detail::StaticDeclaration* d = gDeclarations; d != nullptr; d = d->next) {
-                count += (d->registeredIn == nullptr && d->refusedBy != this) ? 1u : 0u;
-            }
-        }
-        pending.reserve(count); // outside the spin lock: may allocate
-        const DeclarationsGuard guard;
-        for (detail::StaticDeclaration* d = gDeclarations; d != nullptr && pending.size() < count; d = d->next) {
-            if (d->registeredIn == nullptr && d->refusedBy != this) {
-                pending.push_back(d);
-            }
-        }
-    }
-    // In the order of the names: the list's own order is the order of static initialization, which a linker is
-    // free to change, and a duplicate must always be refused on the same side (the higher module id).
-    std::sort(pending.begin(), pending.end(),
-              [](const detail::StaticDeclaration* a, const detail::StaticDeclaration* b) {
-                  if (a->canonicalName != b->canonicalName) {
-                      return a->canonicalName < b->canonicalName;
-                  }
-                  return a->moduleId.value() < b->moduleId.value();
-              });
     usize registered = 0;
-    for (detail::StaticDeclaration* declaration : pending) {
+    for (detail::StaticDeclaration* declaration : sortedDeclarations([this](const detail::StaticDeclaration& d) {
+             return d.registeredIn == nullptr && d.refusedBy != this;
+         })) {
         registered += applyDeclaration(*declaration, *this) ? 1u : 0u;
     }
     return registered;
+}
+
+void TypeRegistry::admitRefusedDeclarations(const u64* freed, usize count) {
+    const auto candidates = sortedDeclarations([this, freed, count](const detail::StaticDeclaration& d) {
+        return d.refusedBy == this && std::binary_search(freed, freed + count, d.typeId.value());
+    });
+    // Their refusals are over; whoever is refused again (several candidates for one name) is recorded again.
+    for (const detail::StaticDeclaration* declaration : candidates) {
+        eraseStaticRegistrationFailure(declaration->canonicalName);
+    }
+    for (detail::StaticDeclaration* declaration : candidates) {
+        static_cast<void>(applyDeclaration(*declaration, *this));
+    }
+}
+
+void TypeRegistry::eraseStaticRegistrationFailure(std::string_view canonicalName) noexcept {
+    std::unique_lock lock(mutex_);
+    const auto it = std::find_if(staticRegistrationFailures_.begin(), staticRegistrationFailures_.end(),
+                                 [&](const std::string& entry) {
+                                     return entry.size() > canonicalName.size() && entry[canonicalName.size()] == ':' &&
+                                            std::string_view(entry).substr(0, canonicalName.size()) == canonicalName;
+                                 });
+    if (it != staticRegistrationFailures_.end()) {
+        staticRegistrationFailures_.erase(it);
+    }
 }
 
 usize TypeRegistry::staticDeclarationCount() noexcept {
@@ -384,9 +427,11 @@ void linkStaticDeclaration(StaticDeclaration& declaration) noexcept {
 
 void unlinkStaticDeclaration(StaticDeclaration& declaration) noexcept {
     TypeRegistry* holder = nullptr;
+    TypeRegistry* refuser = nullptr;
     {
         const DeclarationsGuard guard;
         holder = declaration.registeredIn;
+        refuser = declaration.refusedBy;
         declaration.registeredIn = nullptr;
         declaration.refusedBy = nullptr;
         if (declaration.previous != nullptr) {
@@ -400,8 +445,11 @@ void unlinkStaticDeclaration(StaticDeclaration& declaration) noexcept {
         declaration.next = nullptr;
         declaration.previous = nullptr;
     }
-    // Only what this declaration registered, and only while this module still owns it: a newer version of the
-    // module, loaded before the old one goes, keeps its types.
+    if (refuser != nullptr) {
+        refuser->eraseStaticRegistrationFailure(declaration.canonicalName); // refused, and now gone
+    }
+    // Only what this declaration registered, and only while this module still owns it. A newer version of the
+    // module, loaded before the old one goes, was refused until now: the registry takes its description then.
     if (holder != nullptr) {
         if (declaration.isEnum) {
             holder->unregisterEnum(declaration.typeId, declaration.moduleId);
@@ -498,11 +546,14 @@ bool TypeRegistry::removeOne(TypeId id, bool isEnum, bool checkOwner, ModuleId o
         listenersSnapshot = listeners_;
     }
     const u64 removed = id.value();
-    forgetDeclarations(*this, &removed, 1);
+    const usize refused = forgetDeclarations(*this, &removed, 1);
     for (IModuleLifecycleListener* listener : listenersSnapshot) {
         if (listener != nullptr) {
             listener->onTypeUnregistered(id, removedOwner);
         }
+    }
+    if (refused > 0) {
+        admitRefusedDeclarations(&removed, 1);
     }
     return true;
 }
@@ -552,8 +603,9 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
         listenersSnapshot = listeners_;
     }
 
+    std::vector<u64> removedIds;
+    usize refused = 0;
     if (removed > 0) {
-        std::vector<u64> removedIds;
         removedIds.reserve(removed);
         for (const auto& meta : doomedTypes) {
             removedIds.push_back(meta->id.value());
@@ -562,7 +614,7 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
             removedIds.push_back(meta->id.value());
         }
         std::sort(removedIds.begin(), removedIds.end());
-        forgetDeclarations(*this, removedIds.data(), removedIds.size());
+        refused = forgetDeclarations(*this, removedIds.data(), removedIds.size());
     }
 
     // Notify listeners outside the lock while doomed metadata stays alive until caches are purged. Metadata
@@ -571,6 +623,9 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
         if (listener != nullptr) {
             listener->onModuleUnregistered(moduleId);
         }
+    }
+    if (refused > 0) {
+        admitRefusedDeclarations(removedIds.data(), removedIds.size());
     }
     return removed;
 }
@@ -609,7 +664,7 @@ void TypeRegistry::clear() {
         listenersSnapshot = listeners_;
     }
     CYSIGYR_TRACE_VALUE_SET(kTraceTypeCount, u64{0});
-    forgetDeclarations(*this, nullptr, 0);
+    forgetAllDeclarations(*this);
     std::vector<ModuleId> modules;
     for (const auto& [id, meta] : doomedTypes) {
         if (std::find(modules.begin(), modules.end(), meta->moduleId) == modules.end()) {

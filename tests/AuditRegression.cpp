@@ -200,9 +200,10 @@ CYSIGYR_TEST(Audit_1_3_RegistrarDoesNotRemoveForeignType) {
             detail::StaticTypeRegistrar<AuditVictim> stale(ModuleId::fromName("audit.stale"), "audit.Victim", nullptr);
             CYSIGYR_CHECK(stale.registeredIn == nullptr);
             CYSIGYR_CHECK(stale.refusedBy == &reg);
+            CYSIGYR_CHECK(reg.staticRegistrationFailures().size() == failuresBefore + 1);
         }
         CYSIGYR_CHECK(reg.findType("audit.Victim") != nullptr);
-        CYSIGYR_CHECK(reg.staticRegistrationFailures().size() == failuresBefore + 1);
+        CYSIGYR_CHECK(reg.staticRegistrationFailures().size() == failuresBefore); // gone with its declaration
 
         // Owner-checked removal refuses a non-owner and accepts the owner.
         CYSIGYR_CHECK(!reg.unregisterType(TypeId::of<AuditVictim>(), ModuleId::fromName("audit.stale")));

@@ -88,6 +88,11 @@ result never depends on the link order; a name declared by two modules keeps the
 is listed by `staticRegistrationFailures()`. After `unregisterModule`, `unregisterType` or `clear`, another
 `registerStaticDeclarations()` brings the declarations back.
 
+A refused declaration takes the name as soon as the type that held it is removed (`unregisterModule`,
+`unregisterType`, or the unloading of its module), and its entry leaves `staticRegistrationFailures()`. A new version
+of a module can therefore be loaded before the old one goes: its types replace the old ones when the old module is
+unloaded or unregistered, after the listeners (`IModuleLifecycleListener`) have been told of the removal.
+
 ## Field views and paths
 
 Every field that is not reached through a virtual base has a byte offset, whatever the type's layout (bases with
