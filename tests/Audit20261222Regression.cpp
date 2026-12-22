@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -56,9 +57,9 @@ void describeNumbers(TypeBuilder<A22Numbers>& type) {
     type.method<&A22Numbers::setU>("setU", {"v"});
 }
 
-template <typename T>
-[[nodiscard]] cysokl::Status reflectInto(TypeRegistry& registry, std::string_view name,
-                                         void (*describe)(TypeBuilder<T>&), ModuleId module = kDefaultModuleId) {
+template <typename T, typename Describe>
+[[nodiscard]] cysokl::Status reflectInto(TypeRegistry& registry, std::string_view name, const Describe& describe,
+                                         ModuleId module = kDefaultModuleId) {
     TypeBuilder<T> builder(name, module);
     describe(builder);
     return registry.registerType(std::move(builder).build());
@@ -696,6 +697,122 @@ CYSIGYR_TEST(A1_TextReturnedByAScriptFunctionIsOwned) {
     CYSIGYR_CHECK(text(1).value() == longText);
     const ScriptFunction<cysokl::String(i32)> sokl = [&](i32) { return cysokl::String(longText); };
     CYSIGYR_CHECK(sokl(1).value().view() == longText);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A2: a description with two members of one name or one id was accepted, the first one winning in silence
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct A22Members {
+    i32 a = 1;
+    i32 b = 2;
+    Signal<i32> onA;
+    Signal<i32> onB;
+
+    void run() {}
+    void run(i32) {}
+    void stop() {}
+};
+enum class A22Choice : i32 { First = 1, Second = 2 };
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Members, "a22.Members");
+CYSIGYR_DECLARE_TYPE_NAME(A22Choice, "a22.Choice");
+
+namespace {
+
+/// Registers `describe` and checks that it is refused with a message that has each of `words`.
+template <typename Describe>
+[[nodiscard]] bool isRefused(Describe describe, std::initializer_list<std::string_view> words) {
+    TypeRegistry registry;
+    const cysokl::Status status = reflectInto<A22Members>(registry, "a22.Members", describe);
+    if (status.code() != cysokl::ErrorCode::InvalidArgument || registry.typeCount() != 0) {
+        return false;
+    }
+    const std::string message(status.message());
+    for (const std::string_view word : words) {
+        if (message.find(word) == std::string::npos) {
+            std::fprintf(stderr, "  message: %s\n", message.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+using A22MembersBuilder = TypeBuilder<A22Members>;
+
+} // namespace
+
+CYSIGYR_TEST(A2_TwoMembersOfOneNameOrIdAreRefused) {
+    CYSIGYR_CHECK(isRefused(
+        [](A22MembersBuilder& type) {
+            type.field<&A22Members::a>("value");
+            type.field<&A22Members::b>("value");
+        },
+        {"a22.Members", "fields", "\"value\""}));
+    CYSIGYR_CHECK(isRefused( // the same name again, with an id of its own
+        [](A22MembersBuilder& type) {
+            type.field<&A22Members::a>("value", 1);
+            type.field<&A22Members::b>("value", 2);
+        },
+        {"a22.Members", "fields", "\"value\""}));
+    CYSIGYR_CHECK(isRefused(
+        [](A22MembersBuilder& type) {
+            type.field<&A22Members::a>("a", 7);
+            type.field<&A22Members::b>("b", 7);
+        },
+        {"a22.Members", "\"a\"", "\"b\"", "id", "7"}));
+    CYSIGYR_CHECK(isRefused(
+        [](A22MembersBuilder& type) { // overloads
+            type.method<static_cast<void (A22Members::*)()>(&A22Members::run)>("run");
+            type.method<&A22Members::stop>("stop");
+            type.method<static_cast<void (A22Members::*)(i32)>(&A22Members::run)>("run", {"times"});
+        },
+        {"a22.Members", "methods", "\"run\""}));
+    CYSIGYR_CHECK(isRefused(
+        [](A22MembersBuilder& type) {
+            type.signal<&A22Members::onA>("onChange");
+            type.signal<&A22Members::onB>("onChange");
+        },
+        {"a22.Members", "signals", "\"onChange\""}));
+
+    TypeRegistry registry;
+    EnumBuilder<A22Choice> choice("a22.Choice");
+    choice.value("First", A22Choice::First).value("First", A22Choice::Second);
+    const cysokl::Status refused = registry.registerEnum(std::move(choice).build());
+    CYSIGYR_CHECK(refused.code() == cysokl::ErrorCode::InvalidArgument && registry.enumCount() == 0);
+    CYSIGYR_CHECK(std::string(refused.message()).find("a22.Choice") != std::string::npos);
+}
+
+CYSIGYR_TEST(A2_DistinctMembersAreAccepted) {
+    TypeRegistry registry;
+    CYSIGYR_CHECK(reflectInto<A22Members>(registry, "a22.Members", [](A22MembersBuilder& type) {
+                      type.field<&A22Members::a>("a", 1);
+                      type.field<&A22Members::b>("b", 2);
+                      type.method<static_cast<void (A22Members::*)()>(&A22Members::run)>("run");
+                      type.method<static_cast<void (A22Members::*)(i32)>(&A22Members::run)>("runTimes");
+                      type.signal<&A22Members::onA>("onA");
+                      type.signal<&A22Members::onB>("onB");
+                  }).ok());
+    // Two names for one enum value are an alias, not a mistake.
+    EnumBuilder<A22Choice> choice("a22.Choice");
+    choice.value("First", A22Choice::First).value("Default", A22Choice::First).value("Second", A22Choice::Second);
+    CYSIGYR_CHECK(registry.registerEnum(std::move(choice).build()).ok());
+}
+
+CYSIGYR_TEST(A2_StaticDeclarationSaysWhyItWasRefused) {
+    GlobalRegistryScope scope(GlobalRegistryScope::Declarations::Skip);
+    const detail::StaticTypeRegistrar<A22Members> declared(kDefaultModuleId, "a22.Members", [](A22MembersBuilder& type) {
+        type.field<&A22Members::a>("value");
+        type.field<&A22Members::b>("value");
+    });
+    const auto failures = scope.registry().staticRegistrationFailures();
+    CYSIGYR_REQUIRE(failures.size() == 1);
+    CYSIGYR_CHECK(failures.front().rfind("a22.Members: ", 0) == 0);
+    CYSIGYR_CHECK(failures.front().find("\"value\"") != std::string::npos);
 }
 
 int main() {

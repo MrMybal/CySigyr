@@ -173,7 +173,11 @@ public:
     [[nodiscard]] CYSIGYR_API static usize staticDeclarationCount() noexcept;
 
     // --- Registration & Hot-Reload lifecycle ---------------------------------------------------
+    /// InvalidArgument, with a message that names the type and the member, when two fields share a name or a
+    /// FieldId, or two methods (overloads included) or two signals share a name: a lookup would only ever find the
+    /// first. AlreadyExists when the name is taken.
     [[nodiscard]] CYSIGYR_API cysokl::Status registerType(TypeMeta meta);
+    /// Same, for two values of one name (two names for one value are fine).
     [[nodiscard]] CYSIGYR_API cysokl::Status registerEnum(EnumMeta meta);
 
     // Each removal ends, once the listeners have been told, by registering the static declarations that were

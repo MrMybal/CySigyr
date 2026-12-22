@@ -5,12 +5,16 @@
 
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hash.h"
+#include "cysokl/hash/Name.h"
 
 #include "../core/Trace.h"
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <mutex>
+#include <string>
+#include <utility>
 
 namespace cysigyr {
 
@@ -186,6 +190,59 @@ void fillNameHashes(TypeMeta& meta) noexcept {
         s.nameHash = cysokl::xxh64(s.name);
     }
 #endif
+}
+
+/// Two members with one key, in declaration order, or two nullptr. An empty key is no key.
+template <typename Member, typename KeyOf>
+[[nodiscard]] std::pair<const Member*, const Member*> findTwins(const std::vector<Member>& members, KeyOf keyOf) {
+    std::vector<const Member*> sorted;
+    sorted.reserve(members.size());
+    for (const Member& m : members) {
+        sorted.push_back(&m);
+    }
+    using Key = decltype(keyOf(members.front()));
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [&](const Member* a, const Member* b) { return keyOf(*a) < keyOf(*b); });
+    const auto twin = std::adjacent_find(sorted.begin(), sorted.end(), [&](const Member* a, const Member* b) {
+        return keyOf(*a) == keyOf(*b) && keyOf(*a) != Key{};
+    });
+    return twin != sorted.end() ? std::pair{*twin, *std::next(twin)} : std::pair<const Member*, const Member*>{};
+}
+
+/// Refuses a description. cysokl::Status keeps no text of its own: the name table does, for the whole process.
+[[nodiscard]] cysokl::Status refuseDescription(const std::string& message) {
+    return cysokl::Status(cysokl::ErrorCode::InvalidArgument, cysokl::Name(message).c_str());
+}
+
+template <typename Member>
+[[nodiscard]] cysokl::Status checkNames(const std::vector<Member>& members, std::string_view what,
+                                        std::string_view advice, std::string_view typeName) {
+    const Member* const first = findTwins(members, [](const Member& m) { return std::string_view(m.name); }).first;
+    if (first == nullptr) {
+        return cysokl::Status::success();
+    }
+    std::string message("Two ");
+    message.append(what).append(" of ").append(typeName).append(" are named \"").append(first->name).append("\"");
+    return refuseDescription(message.append(advice));
+}
+
+/// A name or a FieldId designates one member: lookups would find the first one only, whichever the caller meant.
+[[nodiscard]] cysokl::Status checkMembers(const TypeMeta& meta) {
+    CY_TRY(checkNames(meta.fields, "fields", "", meta.canonicalName));
+    // Two names can also share an id by accident: it is 32 bits of their hash.
+    const auto [first, second] = findTwins(meta.fields, [](const FieldMeta& f) { return f.id.value(); });
+    if (first != nullptr) {
+        std::string message("Fields \"");
+        message.append(first->name).append("\" and \"").append(second->name).append("\" of ");
+        message.append(meta.canonicalName).append(" have the same id (");
+        message.append(std::to_string(first->id.value())).append("): give one of them another");
+        return refuseDescription(message);
+    }
+#if CYSIGYR_WITH_SCRIPT_BINDINGS
+    CY_TRY(checkNames(meta.methods, "methods", " (each overload needs a name of its own)", meta.canonicalName));
+    CY_TRY(checkNames(meta.signals, "signals", "", meta.canonicalName));
+#endif
+    return cysokl::Status::success();
 }
 
 template <typename MetaPtr>
@@ -564,6 +621,7 @@ cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "TypeMeta id does not match XXH64 of canonicalName");
     }
     CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterType");
+    CY_TRY(checkMembers(meta));
     fillNameHashes(meta);
     auto owned = std::make_shared<const TypeMeta>(std::move(meta));
 
@@ -594,6 +652,7 @@ cysokl::Status TypeRegistry::registerEnum(EnumMeta meta) {
         return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "EnumMeta id does not match XXH64 of canonicalName");
     }
     CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterEnum");
+    CY_TRY(checkNames(meta.entries, "values", "", meta.canonicalName));
     auto owned = std::make_shared<const EnumMeta>(std::move(meta));
 
     const WriteLock lock(*this);

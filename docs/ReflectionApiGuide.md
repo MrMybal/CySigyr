@@ -38,6 +38,11 @@ CYSIGYR_REFLECT(HealthComponent, "game.HealthComponent") {
 }
 ```
 
+A type is refused (`InvalidArgument`, listed by `staticRegistrationFailures()` for a `CYSIGYR_REFLECT`) when two of its
+fields share a name or an id, or when two of its methods or signals share a name, and so is an enum with two values of
+one name: a lookup would only ever find the first. Overloads therefore need a name each. The message names the type and
+the member: `Two methods of game.Foo are named "run" (each overload needs a name of its own)`.
+
 ## Header Type-Name Pinning
 
 When `TypeId::of<MyType>()` or `AnyView::from(obj)` is used in translation units that do not contain `CYSIGYR_REFLECT`, declare the canonical name once in the type's header at global scope:
