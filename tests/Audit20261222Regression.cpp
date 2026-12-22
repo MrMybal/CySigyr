@@ -686,6 +686,18 @@ CYSIGYR_TEST(O1_ReadersSeeEveryRegistrationWhateverTheirThread) {
     CYSIGYR_CHECK(notReleased == 0);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// A1: ScriptFunction<std::string_view(...)> does not compile (tests/compile_fail); what to return instead
+// ---------------------------------------------------------------------------------------------------
+
+CYSIGYR_TEST(A1_TextReturnedByAScriptFunctionIsOwned) {
+    const std::string longText(100, 'x');
+    const ScriptFunction<std::string(i32)> text = [&](i32) { return longText; };
+    CYSIGYR_CHECK(text(1).value() == longText);
+    const ScriptFunction<cysokl::String(i32)> sokl = [&](i32) { return cysokl::String(longText); };
+    CYSIGYR_CHECK(sokl(1).value().view() == longText);
+}
+
 int main() {
     const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
     if (gThreadsStuck) {

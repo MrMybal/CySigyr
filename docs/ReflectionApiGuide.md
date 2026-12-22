@@ -141,7 +141,9 @@ struct EventSource {
 ```
 
 `ParamMeta::callable` and `MethodMeta::returnCallable` describe `ScriptFunction` signatures. Calling a
-`ScriptFunction` returns `cysokl::Result<R>`: `InvalidState` once the script that created it has gone.
+`ScriptFunction` returns `cysokl::Result<R>`: `InvalidState` once the script that created it has gone. `R` owns what it
+holds: a `ScriptFunction` that returns a reference or a `std::string_view` does not compile (return `std::string` or
+`cysokl::String`).
 
 ## Methods that can refuse (0.2.2)
 

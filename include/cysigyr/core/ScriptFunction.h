@@ -21,6 +21,7 @@
 #include "cysigyr/core/Config.h"
 #include "cysokl/types/Status.h"
 
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -101,6 +102,9 @@ template <typename F>
 template <typename R, typename... Args>
 class ScriptFunction<R(Args...)> {
     static_assert(!std::is_reference_v<R>, "ScriptFunction: a reference return type is not supported");
+    static_assert(!std::is_same_v<std::remove_cv_t<R>, std::string_view>,
+                  "ScriptFunction: a std::string_view return would point into the result of the call, destroyed "
+                  "before the caller reads it: return std::string or cysokl::String");
 
 public:
     using ReturnType = R;
@@ -187,6 +191,9 @@ struct TypeNameTrait<ScriptFunction<Sig>> {
 template <typename R, typename... Args>
 class ScriptFunction<R(Args...)> {
     static_assert(!std::is_reference_v<R>, "ScriptFunction: a reference return type is not supported");
+    static_assert(!std::is_same_v<std::remove_cv_t<R>, std::string_view>,
+                  "ScriptFunction: a std::string_view return would point into the result of the call, destroyed "
+                  "before the caller reads it: return std::string or cysokl::String");
 
 public:
     using ReturnType = R;

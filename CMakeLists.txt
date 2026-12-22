@@ -464,6 +464,15 @@ if(CYSIGYR_BUILD_TESTS)
         cysigyr_deploy_trace_runtime(${name})
     endfunction()
 
+    # A source that must not compile, and the text the compiler must say: built by the test itself, never by `all`.
+    function(cysigyr_add_refusal_test name source message)
+        add_library(${name} OBJECT EXCLUDE_FROM_ALL ${source})
+        cysigyr_apply_compiler_flags(${name})
+        add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG> --target ${name})
+        # One build at a time in the build directory.
+        set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${message}" RESOURCE_LOCK cysigyr_build_dir)
+    endfunction()
+
     # Disabled instrumentation needs no CyInsightLib header or runtime and evaluates no argument.
     add_executable(cysigyr_trace_disabled tests/TraceDisabled.cpp)
     cysigyr_apply_compiler_flags(cysigyr_trace_disabled)
@@ -519,6 +528,14 @@ if(CYSIGYR_BUILD_TESTS)
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             # Findings of the 2026-12-22 library audit (B4, B5, ...).
             cysigyr_add_test(cysigyr_audit_20261222_regression tests/Audit20261222Regression.cpp)
+            # A1: refused at compile time, with reflection on and off alike.
+            foreach(suffix IN ITEMS "" "_off")
+                cysigyr_add_refusal_test(cysigyr_refuses_view_return${suffix}
+                    tests/compile_fail/ScriptFunctionViewReturn.cpp "ScriptFunction: a std::string_view return")
+            endforeach()
+            target_link_libraries(cysigyr_refuses_view_return PRIVATE CySigyr::CySigyr)
+            target_link_libraries(cysigyr_refuses_view_return_off PRIVATE CySigyr::Headers)
+            target_compile_definitions(cysigyr_refuses_view_return_off PRIVATE CYSIGYR_ENABLED=0)
         endif()
 
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
