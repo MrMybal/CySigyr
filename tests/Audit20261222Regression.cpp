@@ -815,6 +815,81 @@ CYSIGYR_TEST(A2_StaticDeclarationSaysWhyItWasRefused) {
     CYSIGYR_CHECK(failures.front().find("\"value\"") != std::string::npos);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// B6: an integer out of an enum's range was truncated to another value of it
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+enum class A22U8 : u8 { Zero = 0, FortyFour = 44, Last = 255 };
+enum class A22I8 : i8 { Lowest = -128, Zero = 0 };
+enum class A22U32 : u32 { Zero = 0 };
+enum class A22U64 : u64 { Zero = 0, Huge = 0x8000'0000'0000'0005ull };
+enum class A22Bool : bool { No = false, Yes = true };
+
+struct A22EnumOwner {
+    A22U8 mode = A22U8::Last;
+    A22U8 called = A22U8::Zero;
+    void setMode(A22U8 v) { called = v; }
+};
+
+template <typename E>
+[[nodiscard]] bool outOfRange(const Variant& value) {
+    return value.extract<E>().status().code() == cysokl::ErrorCode::OutOfRange;
+}
+
+template <typename E, typename V>
+[[nodiscard]] bool isEnum(const Variant& value, V expected) {
+    const auto extracted = value.extract<E>();
+    return extracted.ok() && extracted.value() == static_cast<E>(expected);
+}
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22U8, "a22.U8");
+CYSIGYR_DECLARE_TYPE_NAME(A22I8, "a22.I8");
+CYSIGYR_DECLARE_TYPE_NAME(A22U32, "a22.U32");
+CYSIGYR_DECLARE_TYPE_NAME(A22U64, "a22.U64");
+CYSIGYR_DECLARE_TYPE_NAME(A22Bool, "a22.Bool");
+CYSIGYR_DECLARE_TYPE_NAME(A22EnumOwner, "a22.EnumOwner");
+
+CYSIGYR_TEST(B6_IntegerOutOfAnEnumsRangeIsRefused) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22EnumOwner>(registry, "a22.EnumOwner", [](TypeBuilder<A22EnumOwner>& type) {
+                        type.field<&A22EnumOwner::mode>("mode");
+                        type.method<&A22EnumOwner::setMode>("setMode", {"mode"});
+                    }).ok());
+    A22EnumOwner object;
+    const AnyMutView view = AnyMutView::from(object);
+    CYSIGYR_CHECK(registry.setField(view, "mode", Variant(i32{300})).code() == cysokl::ErrorCode::OutOfRange);
+    CYSIGYR_CHECK(object.mode == A22U8::Last);
+    const Variant args[] = {Variant(300.0)};
+    CYSIGYR_CHECK(registry.invoke(view, "setMode", args).status().code() == cysokl::ErrorCode::OutOfRange);
+    CYSIGYR_CHECK(object.called == A22U8::Zero);
+
+    CYSIGYR_CHECK(outOfRange<A22U8>(Variant(i32{256})) && outOfRange<A22U8>(Variant(i32{-1})));
+    CYSIGYR_CHECK(outOfRange<A22I8>(Variant(i32{128})) && outOfRange<A22I8>(Variant(i64{-129})));
+    CYSIGYR_CHECK(outOfRange<A22U32>(Variant(u64{1} << 32)) && outOfRange<A22U32>(Variant(~u64{0})));
+    CYSIGYR_CHECK(outOfRange<A22U64>(Variant(i32{-1})));
+    CYSIGYR_CHECK(outOfRange<A22Bool>(Variant(i32{2})));
+
+    // An enum value of the right type, with a number that is not (from C, or a script runtime).
+    const Variant tagged = Variant::fromEnum(TypeId::of<A22U8>(), 300);
+    CYSIGYR_CHECK(outOfRange<A22U8>(tagged));
+    CYSIGYR_CHECK(!tagged.tryGet<A22U8>().has_value());
+}
+
+CYSIGYR_TEST(B6_ValuesInRangeStillPass) {
+    CYSIGYR_CHECK(isEnum<A22U8>(Variant(i32{44}), 44) && isEnum<A22U8>(Variant(u64{255}), 255));
+    CYSIGYR_CHECK(isEnum<A22U8>(Variant(i32{7}), 7)); // no value of that name: the range is what is checked
+    CYSIGYR_CHECK(isEnum<A22U8>(Variant(44.0), 44) && isEnum<A22U8>(Variant::fromValue(A22U8::Last), 255));
+    CYSIGYR_CHECK(isEnum<A22I8>(Variant(i32{-128}), -128) && isEnum<A22Bool>(Variant(i32{1}), true));
+    CYSIGYR_CHECK(isEnum<A22U32>(Variant(u64{0xFFFF'FFFFu}), 0xFFFF'FFFFu));
+    // Above the largest i64: refused before, although the enum has it.
+    CYSIGYR_CHECK(isEnum<A22U64>(Variant(u64{0x8000'0000'0000'0005ull}), A22U64::Huge));
+    CYSIGYR_CHECK(isEnum<A22U64>(Variant::fromValue(A22U64::Huge), A22U64::Huge));
+}
+
 int main() {
     const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
     if (gThreadsStuck) {

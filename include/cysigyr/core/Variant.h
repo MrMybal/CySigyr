@@ -212,6 +212,30 @@ inline constexpr bool kVariantBoxesOnHeap =
     !std::is_same_v<T, cysokl::String> && !std::is_same_v<T, const char*> && !kIsNonFixedInteger<T> &&
     !std::is_enum_v<T> && !std::is_pointer_v<T> && !std::is_same_v<T, ScriptCallable> && !IsScriptFunction<T>::value &&
     !(std::is_trivially_copyable_v<T> && sizeof(T) <= 16 && alignof(T) <= 8);
+
+/// The value of the enum E whose 64 bits (EnumValue::value) are `bits`; nothing when E has fewer and they do not fit.
+template <typename E>
+[[nodiscard]] constexpr std::optional<E> enumFromBits(i64 bits) noexcept {
+    const auto held = static_cast<std::underlying_type_t<E>>(bits);
+    return static_cast<i64>(held) == bits ? std::optional<E>(static_cast<E>(held)) : std::nullopt;
+}
+
+/// The value of the enum E whose number is `number`; nothing when it is out of the range of E's underlying type.
+template <typename E, typename Int>
+[[nodiscard]] constexpr std::optional<E> enumFromNumber(Int number) noexcept {
+    using Underlying = std::underlying_type_t<E>;
+    if constexpr (std::is_signed_v<Int> && !std::is_signed_v<Underlying>) {
+        if (number < 0) {
+            return std::nullopt;
+        }
+    } else if constexpr (!std::is_signed_v<Int> && std::is_signed_v<Underlying>) {
+        if (number > static_cast<Int>(std::numeric_limits<Underlying>::max())) {
+            return std::nullopt;
+        }
+    }
+    const auto held = static_cast<Underlying>(number);
+    return static_cast<Int>(held) == number ? std::optional<E>(static_cast<E>(held)) : std::nullopt;
+}
 } // namespace detail
 
 /// 32-byte SBO zero-allocation dynamic value container.
@@ -542,13 +566,11 @@ public:
             if (kind_ == VariantKind::Enum) {
                 const auto e = loadPod<EnumValue>();
                 if constexpr (HasCanonicalTypeName<Bare>) {
-                    if (e.typeId == TypeId::of<Bare>()) {
-                        return static_cast<Bare>(e.value);
+                    if (e.typeId != TypeId::of<Bare>()) {
+                        return std::nullopt;
                     }
-                    return std::nullopt;
-                } else {
-                    return static_cast<Bare>(e.value);
                 }
+                return detail::enumFromBits<Bare>(e.value);
             }
             return std::nullopt;
         } else if constexpr (std::is_pointer_v<Bare>) {
@@ -664,10 +686,19 @@ public:
             if (auto exact = tryGet<Bare>()) {
                 return *exact;
             }
+            // Like an integer of the enum's underlying type: refused out of its range, never truncated.
+            std::optional<Bare> inRange;
             if (auto v = asI64()) {
-                return static_cast<Bare>(*v);
+                inRange = detail::enumFromNumber<Bare>(*v);
+            } else if (auto w = asU64()) { // above the largest i64
+                inRange = detail::enumFromNumber<Bare>(*w);
+            } else {
+                return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant is not convertible to enum");
             }
-            return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant is not convertible to enum");
+            if (inRange) {
+                return *inRange;
+            }
+            return cysokl::Status(cysokl::ErrorCode::OutOfRange, "Variant integer out of target enum range");
         } else if constexpr (std::is_same_v<Bare, cysokl::Name>) {
             if (auto exact = tryGet<cysokl::Name>()) {
                 return *exact;
