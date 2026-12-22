@@ -5,7 +5,7 @@ description: Implement IScriptRuntime, route scripts and enforce execution limit
 section: Public API
 parent: architecture
 order: 50
-revision: 2
+revision: 3
 ---
 
 ## Implement the runtime contract {#contract}

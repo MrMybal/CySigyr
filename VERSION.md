@@ -9,10 +9,13 @@ compiled against 0.2 does not link: `CYSIGYR_ABI_EPOCH`). The schema hash of an 
 only the `cysigyrVersion` line of an exported `.cysigyr.json` does. Some calls that quietly did the wrong thing now
 fail:
 
+- **B1 — a `T&` parameter is the caller's own object** (method, `ScriptFunction<R(T&)>`, `Signal<T&>`), given by a
+  pointer to exactly that type (`Variant::fromPtr`, `CYSIGYR_VARIANT_PTR`). It was a copy: the call succeeded and what
+  the function wrote was lost. Any other argument (a value, a number, a read-only pointer) is now `InvalidArgument` and
+  the function does not run. A raw or script listener of a `Signal<T&>` receives a typed pointer instead of a value. A
+  typed listener of any signal no longer makes its own copy of a large `const T&`.
 - **B4 — a finite number out of the f32 range** given to an `f32` parameter or field is `OutOfRange`; it became an
   infinity. NaN and infinities still pass.
-- **B5 — a whole floating-point number for an unsigned integer** (`3.0` for a `u32`) is accepted, as it already was for
-  a signed one. Script languages whose only number is a double need it.
 - **B6 — an integer out of an enum's range** is `OutOfRange` (300 for an enum on `u8` gave 44). `Variant::tryGet<E>`
   answers nothing in that case. A `u64` enum accepts the numbers above the largest `i64`.
 - **B7 — a dynamic emission with arguments that do not convert** (`TypeRegistry::emitSignal`, `SignalMeta::emit`,
@@ -30,6 +33,8 @@ fail:
 
 Fixed without a new refusal:
 
+- **B5 — a whole floating-point number for an unsigned integer** (`3.0` for a `u32`) is accepted, as it already was for
+  a signed one. Script languages whose only number is a double need it.
 - **B2 — `ScriptHost` never calls a runtime under its settings lock**: a runtime or a script that called the host back
   from `setLimits`, `setDebugHook`, `setSourceBreakpoints`... could deadlock with another thread. Settings changed
   while a runtime registers reach it. A debug hook must outlive the calls in progress when it is replaced
@@ -46,12 +51,10 @@ Fixed without a new refusal:
   from 562 to 36 ns and `invokeConst` from 261 to 39 ns; one thread alone pays about 1 ns more (`docs/Validation.md`).
   A registration waits for all the readers.
 
-Known and not settled: a method that takes a non-const `T&` receives a copy, so what it writes there is lost (finding
-B1). Return the value, or take a `T*`, until this is decided.
-
 - Tests: `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
-  `cysigyr_refuses_view_return` / `_off`, and one case in `cysigyr_schema_and_cabi_regression`. Two older tests said
-  the opposite of B3 and follow the new rule (`AuditRegression`, `StaticDeclarationRegression`).
+  `cysigyr_refuses_view_return` / `_off`, and two cases in
+  `cysigyr_schema_and_cabi_regression`. Two older tests said the opposite of B3 and follow the new rule
+  (`AuditRegression`, `StaticDeclarationRegression`).
 - Validated against CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
   `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
 

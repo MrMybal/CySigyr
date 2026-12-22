@@ -5,7 +5,7 @@ description: Déclarer des types canoniques et accéder correctement à leurs me
 section: API publique
 parent: architecture
 order: 30
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Déclarer les membres {#declarations}
@@ -71,7 +71,7 @@ Privilégiez les appels via le registre pour les membres hérités. Un appel dir
 
 ## Callables, conteneurs et attributs de script {#extensions}
 
-Les méthodes peuvent prendre et renvoyer `cysigyr::ScriptFunction<R(Args...)>` ; `ParamMeta::callable` et `MethodMeta::returnCallable` décrivent la signature, que le schéma exporte. Les paramètres `const T&` de types stockés dans une boîte se lient au stockage de l’argument ou à sa vue pointeur sans copie. Voir [callables](doc:scripting#callables).
+Les méthodes peuvent prendre et renvoyer `cysigyr::ScriptFunction<R(Args...)>` ; `ParamMeta::callable` et `MethodMeta::returnCallable` décrivent la signature, que le schéma exporte. Les paramètres `const T&` de types stockés dans une boîte se lient au stockage de l’argument ou à sa vue pointeur sans copie. Un paramètre `T&` est l’objet même de l’appelant : passez `Variant::fromPtr(&objet)`, de ce type exactement. L’appelant voit alors ce que la méthode y écrit ; une valeur, un nombre ou un pointeur en lecture seule est refusé avec `InvalidArgument`. `ScriptFunction<R(T&)>` et `Signal<T&>` suivent la même règle. Voir [callables](doc:scripting#callables).
 
 Une méthode peut renvoyer `cysokl::Status` ou `cysokl::Result<T>` (0.2.2) : l’appelant de `invoke` reçoit rien (un `Variant` vide) ou le `T`, et un statut en échec est l’échec de l’appel lui-même, qu’un langage de script lève comme une erreur du script. `MethodMeta::returnTypeId` désigne ce que reçoit l’appelant : `void` pour `Status` et `Result<void>`, `T` pour `Result<T>`.
 

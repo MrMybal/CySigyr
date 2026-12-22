@@ -110,6 +110,7 @@ Pinned ABI contracts (`tests/Contracts.cpp`):
 - `cysokl::String` fields are text in `Variant` (like `std::string`); `cysokl::Vector<T>` fields are named `cysokl.Vector<T>` and expose `FieldMeta::sequence` (`SequenceOps`: count, typed element views, resize).
 - 0.2: `cysokl::HashMap<K, V>` fields are named `cysokl.HashMap<K,V>` and expose `FieldMeta::map` (`MapOps`: count, lookup from a `Variant` key without allocation for string keys, insert / assign, erase, clear, allocation-free `forEach`). Every `cysokl::Vector` / `cysokl::HashMap` used by a reflected field, parameter or return type is also registered as a synthetic `TypeMeta` (`TypeFlags::Sequence` / `TypeFlags::Map`, `sequence` / `map` / `boxing` ops, schema entry): the first module that declares it owns it, the others take over when it unloads.
 - 0.2: `VariantKind::Callable` (`ScriptCallable`, a reference-counted handle): copying it is an atomic increment, no allocation. `const T&` parameters of boxed types bind directly to the argument's box or pointer view (no copy).
+- 0.3: a `T&` parameter is the caller's object, given by `Variant::fromPtr` (exact type), or the call is refused (`InvalidArgument`); also for `ScriptFunction<R(T&)>` and `Signal<T&>`.
 - Measured hot-path latencies: `FieldMeta::get/set` 4.9–12.3 ns/op, `MethodMeta::invoke` 35.5 ns/op, `Signal::emit` 19–20 ns/op — all verified **0 heap allocations**.
 
 ---

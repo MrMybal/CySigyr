@@ -7,6 +7,7 @@
 
 #include "cysigyr/core/Config.h"
 #include "cysigyr/core/AnyView.h"
+#include "cysigyr/core/ArgBinding.h"
 #include "cysigyr/core/Attributes.h"
 #include "cysigyr/core/Types.h"
 #include "cysigyr/core/Variant.h"
@@ -63,6 +64,8 @@ struct SignalSlot {
 /// listener is never invoked again and its userData is never destroyed while it can still be called.
 /// Listeners connected during an emission are first invoked by the next emission.
 /// Not allowed from inside a callback: destroying or move-assigning the Signal being emitted.
+/// Signal<T&>: every listener receives the emitter's own object, in turn, with what the previous ones wrote there. A
+/// raw listener receives a pointer to it (VariantKind::TypedPtr), valid during the emission only.
 /// Not thread-safe: synchronize externally if a Signal is used from several threads.
 template <typename... Args>
 class Signal {
@@ -112,7 +115,10 @@ public:
             if (rawArgs.size() < sizeof...(Args)) {
                 return;
             }
-            invokeTyped(*static_cast<Decayed*>(ud), rawArgs, std::index_sequence_for<Args...>{});
+            detail::BoundArgs<Args...> bound;
+            if (bound.bind(rawArgs).ok()) {
+                bound.apply(*static_cast<Decayed*>(ud));
+            }
         };
         auto destroy = [](void* ud) noexcept { delete static_cast<Decayed*>(ud); };
         return connectRaw(invoke, heapFn, ownerModule, destroy);
@@ -173,7 +179,7 @@ public:
         if constexpr (sizeof...(Args) == 0) {
             emitDynamic({});
         } else {
-            std::array<Variant, sizeof...(Args)> packed{Variant::fromValue(args)...};
+            std::array<Variant, sizeof...(Args)> packed{packArg<Args>(args)...};
             emitDynamic(cysokl::Span<const Variant>(packed.data(), packed.size()));
         }
     }
@@ -203,13 +209,12 @@ public:
     }
 
 private:
-    template <typename Fn, usize... I>
-    static void invokeTyped(Fn& fn, cysokl::Span<const Variant> rawArgs, std::index_sequence<I...>) noexcept {
-        auto extracted = std::tuple<cysokl::Result<std::remove_cvref_t<Args>>...>{
-            rawArgs[I].template extract<std::remove_cvref_t<Args>>()...};
-        const bool allOk = (std::get<I>(extracted).ok() && ...);
-        if (allOk) {
-            fn(std::get<I>(extracted).value()...);
+    template <typename P>
+    [[nodiscard]] static Variant packArg(std::remove_reference_t<P>& arg) noexcept {
+        if constexpr (detail::kWritesToCaller<P>) {
+            return detail::argToVariant<P>(arg);
+        } else {
+            return Variant::fromValue(arg);
         }
     }
 

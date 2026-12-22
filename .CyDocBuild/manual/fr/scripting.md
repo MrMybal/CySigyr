@@ -5,7 +5,7 @@ description: Implémenter IScriptRuntime, router les scripts et appliquer les li
 section: API publique
 parent: architecture
 order: 50
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Implémenter le contrat de runtime {#contract}

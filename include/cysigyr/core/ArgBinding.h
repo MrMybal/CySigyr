@@ -2,6 +2,9 @@
 // Binding of Variant arguments to C++ parameters, shared by method thunks (TypeBuilder) and ScriptFunction:
 //   - `const T&` of a boxed type (HeapObject) binds directly to the box payload or to the TypedPtr /
 //     ConstTypedPtr target when the TypeId matches exactly: no copy, no allocation;
+//   - `T&` is the caller's own object, the target of a TypedPtr of exactly this type: what the function writes
+//     there, the caller sees. Any other argument (a value, a read-only pointer, a number for an `i32&`) is refused:
+//     there would be nowhere to write;
 //   - `const Variant&` binds to the argument itself;
 //   - anything else is converted with Variant::extract<T>() (numeric widening / narrowing, enums, strings).
 // And the reverse, for calls from C++ into a callable: argument -> Variant without allocation where possible.
@@ -14,6 +17,7 @@
 #include "cysokl/containers/Span.h"
 #include "cysokl/types/Status.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,7 +34,12 @@ template <typename P, typename Bare>
 inline constexpr bool kBindsInPlace<P, Bare, true> =
     std::is_lvalue_reference_v<P> && std::is_const_v<std::remove_reference_t<P>> && kVariantBoxesOnHeap<Bare>;
 
-/// One bound parameter of type P (as declared: `T`, `const T&`, `T&`, `T&&`).
+/// `T&`: a parameter that the function may write to.
+template <typename P>
+inline constexpr bool kWritesToCaller =
+    std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>;
+
+/// One bound parameter of type P (as declared: `T`, `const T&`, `T&&`; `T&` below).
 template <typename P>
 class BoundArg {
 public:
@@ -78,6 +87,29 @@ private:
     std::optional<Bare> value_;
 };
 
+/// `T&`: the caller's object, or no call.
+template <typename P>
+    requires kWritesToCaller<P>
+class BoundArg<P> {
+public:
+    using Bare = std::remove_cvref_t<P>;
+
+    [[nodiscard]] cysokl::Status bind(const Variant& v) noexcept {
+        ptr_ = v.template tryGet<Bare*>().value_or(nullptr);
+        if (ptr_ == nullptr) {
+            return cysokl::Status(cysokl::ErrorCode::InvalidArgument,
+                                  "A T& parameter takes a pointer to a writable object of its exact type "
+                                  "(Variant::fromPtr), not a value");
+        }
+        return cysokl::Status::success();
+    }
+
+    [[nodiscard]] Bare& get() noexcept { return *ptr_; }
+
+private:
+    Bare* ptr_ = nullptr;
+};
+
 /// Binds `args[I]` to each parameter, stopping at the first failure.
 template <typename... Params>
 class BoundArgs {
@@ -110,21 +142,25 @@ private:
     std::tuple<BoundArg<Params>...> bound_;
 };
 
-/// What Variant::extract would answer for a parameter of type P, without copying a string or a boxed object.
+/// What BoundArg<P>::bind would answer, without copying a string or a boxed object.
 template <typename P>
 [[nodiscard]] cysokl::Status checkArg(const Variant& v) noexcept {
     using Bare = std::remove_cvref_t<P>;
-    if constexpr (std::is_same_v<Bare, std::string> || std::is_same_v<Bare, cysokl::String> ||
-                  std::is_same_v<Bare, std::string_view>) {
-        if (v.asStringView().has_value()) {
-            return cysokl::Status::success();
+    if constexpr (kWritesToCaller<P>) {
+        return BoundArg<P>{}.bind(v);
+    } else {
+        if constexpr (std::is_same_v<Bare, std::string> || std::is_same_v<Bare, cysokl::String> ||
+                      std::is_same_v<Bare, std::string_view>) {
+            if (v.asStringView().has_value()) {
+                return cysokl::Status::success();
+            }
+        } else if constexpr (kVariantBoxesOnHeap<Bare> && HasCanonicalTypeName<Bare>) {
+            if (v.template tryView<Bare>() != nullptr) {
+                return cysokl::Status::success();
+            }
         }
-    } else if constexpr (kVariantBoxesOnHeap<Bare> && HasCanonicalTypeName<Bare>) {
-        if (v.template tryView<Bare>() != nullptr) {
-            return cysokl::Status::success();
-        }
+        return v.template extract<Bare>().status();
     }
-    return v.template extract<Bare>().status();
 }
 
 /// checkArg for each parameter of a std::tuple<Params...>, stopping at the first failure. `args` has one per parameter.
@@ -138,22 +174,20 @@ template <typename ParamsTuple>
 }
 
 /// Argument -> Variant for a call from C++ into a callable. Valid for the duration of the call only: strings
-/// become string views, boxed types become ConstTypedPtr views (TypedPtr for `T&`): no copy, no allocation.
-/// Variant::extract<T>() copies from such a view, and BoundArg binds a `const T&` to it directly.
+/// become string views, boxed types become ConstTypedPtr views, any `T&` becomes a TypedPtr to the caller's object:
+/// no copy, no allocation. Variant::extract<T>() copies from a view of a boxed type, and BoundArg binds to it.
 template <typename P, typename A>
 [[nodiscard]] Variant argToVariant(A&& arg) noexcept {
     using Bare = std::remove_cvref_t<P>;
-    if constexpr (std::is_same_v<Bare, std::string>) {
+    if constexpr (kWritesToCaller<P>) {
+        return Variant::fromPtr(std::addressof(arg));
+    } else if constexpr (std::is_same_v<Bare, std::string>) {
         return Variant(std::string_view(arg));
     } else if constexpr (std::is_same_v<Bare, cysokl::String>) {
         return Variant(arg.view());
     } else if constexpr (kVariantBoxesOnHeap<Bare>) {
         // By value or by reference: the argument outlives the call, a view of it is enough.
-        if constexpr (std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>) {
-            return Variant::fromPtr(&arg);
-        } else {
-            return Variant::fromConstPtr(static_cast<const Bare*>(&arg));
-        }
+        return Variant::fromConstPtr(static_cast<const Bare*>(std::addressof(arg)));
     } else {
         return Variant::fromValue(arg);
     }

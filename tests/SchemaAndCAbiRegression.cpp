@@ -437,6 +437,38 @@ CYSIGYR_TEST(CAbiValuesWithoutACKind) {
     cysigyr_callable_release(cCallable);
 }
 
+// Audit of 2026-12-22, B1: a `T&` parameter is the object C points at, or the call is refused.
+CYSIGYR_TEST(CAbiReferenceParameters) {
+    struct Local {
+        static void raise(CabiLarge& target, f64& total) {
+            target.values[0] += 10.0;
+            total = target.values[0];
+        }
+    };
+    TypeRegistry registry;
+    TypeBuilder<CabiStructs> type("cabi.Structs");
+    type.method<&Local::raise>("raise", {"target", "total"});
+    CYSIGYR_REQUIRE(registry.registerType(std::move(type).build()).ok());
+    const auto* reg = reinterpret_cast<const cysigyr_registry_t*>(&registry);
+    const cysigyr_type_id_t structs = cysigyr_type_id_from_name("cabi.Structs");
+    CabiLarge target;
+    double total = 0.0;
+    cysigyr_variant_t args[2]{};
+    args[0].kind = CYSIGYR_VARIANT_PTR;
+    args[0].type_id = cysigyr_type_id_from_name("cabi.Large");
+    args[0].value.ptr = &target;
+    args[1].kind = CYSIGYR_VARIANT_PTR;
+    args[1].type_id = cysigyr_type_id_from_name("f64");
+    args[1].value.ptr = &total;
+    CYSIGYR_CHECK(cysigyr_invoke_static(reg, structs, "raise", args, 2, nullptr) == CYSIGYR_OK);
+    CYSIGYR_CHECK(target.values[0] == 11.0 && total == 11.0);
+
+    args[1].kind = CYSIGYR_VARIANT_F64;
+    args[1].value.f64 = 0.0;
+    CYSIGYR_CHECK(cysigyr_invoke_static(reg, structs, "raise", args, 2, nullptr) == CYSIGYR_ERR_INVALID_ARG);
+    CYSIGYR_CHECK(target.values[0] == 11.0);
+}
+
 int main() {
     // The host owns the global registry: installed here, with every CYSIGYR_REFLECT declaration registered,
     // and destroyed (nothing left allocated) when main returns.

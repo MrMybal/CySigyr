@@ -1187,6 +1187,200 @@ CYSIGYR_TEST(B9_AParkedThreadCanAbortEveryThread) {
     CYSIGYR_CHECK(first == ScriptDebugAction::Abort && second == ScriptDebugAction::Abort);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// B1: a parameter of type T& received a copy, and what the method wrote there was lost
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct A22Small { // held in a Variant
+    i32 x = 1;
+};
+struct A22Large { // boxed on the heap by a Variant
+    f64 values[4] = {1, 2, 3, 4};
+    std::string name = "caller";
+};
+struct A22LargeChild : A22Large {};
+enum class A22State : u8 { Idle = 0, Busy = 1 };
+
+struct A22Filler {
+    Signal<A22Large&, i32&> onVisit;
+    i32 calls = 0;
+
+    void fillSmall(A22Small& out) { ++calls, out.x = 42; }
+    void fillLarge(A22Large& out) { ++calls, out.name = "written by the method, on the caller's object"; }
+    void fillBoth(A22Large& first, A22Small& second) { ++calls, first.name = "first", second.x = 2; }
+    static void fillPlain(i32& i, f32& f, bool& b, std::string& s, cysokl::String& t, A22State& e, Vec3f& v) {
+        i = 7, f = 0.5f, b = true, s = "seven", t = "sept", e = A22State::Busy, v = Vec3f{1.0f, 2.0f, 3.0f};
+    }
+    static void fillList(cysokl::Vector<f32>& list, ScriptCallable& callable) {
+        list.push_back(1.5f);
+        callable = ScriptFunction<i32()>([] { return 3; }).callable();
+    }
+    static void addOne(i32& count) { ++count; }
+    static i32 readBoth(const A22Large& large, A22Small small) { return static_cast<i32>(large.name.size()) + small.x; }
+};
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Small, "a22.Small");
+CYSIGYR_DECLARE_TYPE_NAME(A22Large, "a22.Large");
+CYSIGYR_DECLARE_TYPE_NAME(A22LargeChild, "a22.LargeChild");
+CYSIGYR_DECLARE_TYPE_NAME(A22State, "a22.State");
+CYSIGYR_DECLARE_TYPE_NAME(A22Filler, "a22.Filler");
+
+namespace {
+
+void describeFiller(TypeBuilder<A22Filler>& type) {
+    type.method<&A22Filler::fillSmall>("fillSmall", {"out"});
+    type.method<&A22Filler::fillLarge>("fillLarge", {"out"});
+    type.method<&A22Filler::fillBoth>("fillBoth", {"first", "second"});
+    type.method<&A22Filler::fillPlain>("fillPlain");
+    type.method<&A22Filler::fillList>("fillList");
+    type.method<&A22Filler::addOne>("addOne", {"count"}).paramDefault(0, Variant(1));
+    type.method<&A22Filler::readBoth>("readBoth", {"large", "small"});
+    type.signal<&A22Filler::onVisit>("onVisit", {"large", "count"});
+}
+
+} // namespace
+
+CYSIGYR_TEST(B1_AReferenceParameterIsTheCallersObject) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Filler>(registry, "a22.Filler", &describeFiller).ok());
+    A22Filler filler;
+    const auto self = AnyMutView::from(filler);
+
+    A22Small small;
+    const Variant toSmall[] = {Variant::fromPtr(&small)};
+    CYSIGYR_CHECK(registry.invoke(self, "fillSmall", toSmall).ok() && small.x == 42);
+    A22Large large;
+    const Variant toLarge[] = {Variant::fromPtr(&large)};
+    CYSIGYR_CHECK(registry.invoke(self, "fillLarge", toLarge).ok());
+    CYSIGYR_CHECK(large.name == "written by the method, on the caller's object");
+
+    i32 i = 0;
+    f32 f = 0.0f;
+    bool b = false;
+    std::string s;
+    cysokl::String t;
+    A22State e = A22State::Idle;
+    Vec3f v{};
+    const Variant plain[] = {Variant::fromPtr(&i), Variant::fromPtr(&f), Variant::fromPtr(&b), Variant::fromPtr(&s),
+                             Variant::fromPtr(&t), Variant::fromPtr(&e), Variant::fromPtr(&v)};
+    CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "fillPlain", plain).ok());
+    CYSIGYR_CHECK(i == 7 && f == 0.5f && b && s == "seven" && t.view() == "sept" && e == A22State::Busy && v.z == 3.0f);
+
+    cysokl::Vector<f32> list;
+    ScriptCallable callable;
+    const Variant containers[] = {Variant::fromPtr(&list), Variant::fromPtr(&callable)};
+    CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "fillList", containers).ok());
+    CYSIGYR_CHECK(list.size() == 1 && ScriptFunction<i32()>(callable)().valueOr(0) == 3);
+}
+
+CYSIGYR_TEST(B1_WhatCannotBeWrittenBackIsRefused) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Filler>(registry, "a22.Filler", &describeFiller).ok());
+    A22Filler filler;
+    const auto refused = [&](const char* method, std::initializer_list<Variant> args) {
+        const auto result = registry.invoke(AnyMutView::from(filler), method,
+                                            cysokl::Span<const Variant>(args.begin(), args.size()));
+        return result.status().code() == cysokl::ErrorCode::InvalidArgument;
+    };
+    A22Small small;
+    A22Large large;
+    A22LargeChild child;
+    // A value of its own, an object that may only be read, another type, nothing.
+    CYSIGYR_CHECK(refused("fillSmall", {Variant::fromValue(small)}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant::fromValue(large)}));
+    CYSIGYR_CHECK(refused("fillSmall", {Variant::fromConstPtr(&small)}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant::fromConstPtr(&large)}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant::fromPtr(&small)}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant::fromPtr(&child)}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant::fromPtr(static_cast<A22Large*>(nullptr))}));
+    CYSIGYR_CHECK(refused("fillLarge", {Variant()}));
+    // One argument that does not fit: the method is not called, so the other object does not change either.
+    CYSIGYR_CHECK(refused("fillBoth", {Variant::fromPtr(&large), Variant::fromValue(small)}));
+    CYSIGYR_CHECK(filler.calls == 0 && small.x == 1 && large.name == "caller");
+
+    i32 i = 0;
+    f32 f = 0.0f;
+    bool b = false;
+    std::string s;
+    cysokl::String t;
+    A22State e = A22State::Idle;
+    Vec3f v{};
+    const Variant whole[] = {Variant::fromPtr(&i), Variant::fromPtr(&f), Variant::fromPtr(&b), Variant::fromPtr(&s),
+                             Variant::fromPtr(&t), Variant::fromPtr(&e), Variant::fromPtr(&v)};
+    const Variant values[] = {Variant(1),   Variant(1.0f),         Variant(true), Variant("text"),
+                              Variant("t"), Variant::fromValue(e), Variant(v)};
+    for (usize at = 0; at < std::size(whole); ++at) { // what a script gives: a number, a text...
+        Variant args[std::size(whole)];
+        std::copy(std::begin(whole), std::end(whole), args);
+        args[at] = values[at];
+        CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "fillPlain", args).status().code() ==
+                      cysokl::ErrorCode::InvalidArgument);
+    }
+    CYSIGYR_CHECK(i == 0 && s.empty());
+    // A default value is a value too.
+    CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "addOne", {}).status().code() ==
+                  cysokl::ErrorCode::InvalidArgument);
+
+    // Parameters that only read take what they took.
+    const Variant byValue[] = {Variant::fromValue(large), Variant::fromValue(small)};
+    const Variant byConstView[] = {Variant::fromConstPtr(&large), Variant::fromPtr(&small)};
+    CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "readBoth", byValue).value().tryGet<i32>() == 7);
+    CYSIGYR_CHECK(registry.invokeStatic(TypeId::of<A22Filler>(), "readBoth", byConstView).value().tryGet<i32>() == 7);
+}
+
+CYSIGYR_TEST(B1_AScriptFunctionWritesToItsCallersObject) {
+    const ScriptFunction<i32(A22Large&, A22Small&, i32&, std::string&)> fill =
+        [](A22Large& large, A22Small& small, i32& number, std::string& text) {
+            large.name = "large", small.x = 5, number += 10, text += "!";
+            return number;
+        };
+    A22Large large;
+    A22Small small;
+    i32 number = 1;
+    std::string text = "text";
+    CYSIGYR_CHECK(fill(large, small, number, text).valueOr(0) == 11);
+    CYSIGYR_CHECK(large.name == "large" && small.x == 5 && number == 11 && text == "text!");
+
+    // A callable that promises to write, called with an object that may only be read.
+    const ScriptFunction<void(A22Large&)> writer = [](A22Large& out) { out.name = "written"; };
+    const ScriptFunction<void(const A22Large&)> asReader(writer.callable());
+    CYSIGYR_CHECK(asReader(large).status().code() == cysokl::ErrorCode::InvalidArgument && large.name == "large");
+}
+
+CYSIGYR_TEST(B1_EveryListenerOfASignalSeesTheEmittersObject) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Filler>(registry, "a22.Filler", &describeFiller).ok());
+    A22Filler filler;
+    filler.onVisit.connect([](A22Large& large, i32& count) { large.name += "-one", ++count; });
+    filler.onVisit.connect([](A22Large& large, i32& count) { large.name += "-two", ++count; });
+    struct Raw {
+        static void visit(void*, cysokl::Span<const Variant> args) noexcept { // as a script runtime does
+            if (A22Large* large = args[0].tryGet<A22Large*>().value_or(nullptr)) {
+                large->name += "-raw";
+            }
+        }
+    };
+    filler.onVisit.connectRaw(&Raw::visit);
+    A22Large large;
+    i32 count = 0;
+    filler.onVisit.emit(large, count);
+    CYSIGYR_CHECK(large.name == "caller-one-two-raw" && count == 2);
+
+    const auto self = AnyView::from(filler);
+    const Variant objects[] = {Variant::fromPtr(&large), Variant::fromPtr(&count)};
+    CYSIGYR_CHECK(registry.emitSignal(self, "onVisit", objects).ok());
+    CYSIGYR_CHECK(large.name == "caller-one-two-raw-one-two-raw" && count == 4);
+    const Variant number[] = {Variant::fromPtr(&large), Variant(count)};
+    CYSIGYR_CHECK(registry.emitSignal(self, "onVisit", number).code() == cysokl::ErrorCode::InvalidArgument);
+    const Variant readOnly[] = {Variant::fromConstPtr(&large), Variant::fromPtr(&count)};
+    CYSIGYR_CHECK(registry.emitSignal(self, "onVisit", readOnly).code() == cysokl::ErrorCode::InvalidArgument);
+    CYSIGYR_CHECK(count == 4);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         return closeGateFromAParkedThread(std::string_view(argv[1]) == "--close-gate-from-task");

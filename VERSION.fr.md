@@ -9,10 +9,14 @@ en-têtes (un objet compilé avec 0.2 ne se lie pas : `CYSIGYR_ABI_EPOCH`). L’
 ne change pas ; seule la ligne `cysigyrVersion` d’un `.cysigyr.json` exporté change. Des appels qui faisaient en silence
 autre chose que ce qui était demandé échouent désormais :
 
+- **B1 — un paramètre `T&` est l’objet même de l’appelant** (méthode, `ScriptFunction<R(T&)>`, `Signal<T&>`), donné par
+  un pointeur vers ce type exactement (`Variant::fromPtr`, `CYSIGYR_VARIANT_PTR`). C’était une copie : l’appel
+  réussissait et ce que la fonction écrivait était perdu. Tout autre argument (une valeur, un nombre, un pointeur en
+  lecture seule) est désormais `InvalidArgument`, et la fonction n’est pas appelée. Un abonné brut ou un script qui
+  écoute un `Signal<T&>` reçoit un pointeur typé au lieu d’une valeur. Un abonné typé ne fait plus sa propre
+  copie d’un gros `const T&`, quel que soit le signal.
 - **B4 — un nombre fini hors de la plage de f32**, donné à un paramètre ou à un champ `f32`, est `OutOfRange` ; il
   devenait un infini. NaN et les infinis passent toujours.
-- **B5 — un nombre à virgule entier pour un entier non signé** (`3.0` pour un `u32`) est accepté, comme il l’était déjà
-  pour un entier signé. Les langages de script dont le seul nombre est un double en ont besoin.
 - **B6 — un entier hors de la plage d’une énumération** est `OutOfRange` (300 pour une énumération sur `u8` donnait 44).
   `Variant::tryGet<E>` ne rend rien dans ce cas. Une énumération sur `u64` accepte les nombres au-delà du plus grand
   `i64`.
@@ -32,6 +36,8 @@ autre chose que ce qui était demandé échouent désormais :
 
 Corrigé sans nouveau refus :
 
+- **B5 — un nombre à virgule entier pour un entier non signé** (`3.0` pour un `u32`) est accepté, comme il l’était déjà
+  pour un entier signé. Les langages de script dont le seul nombre est un double en ont besoin.
 - **B2 — `ScriptHost` n’appelle jamais un runtime sous le verrou de ses réglages** : un runtime ou un script qui
   rappelait l’hôte depuis `setLimits`, `setDebugHook`, `setSourceBreakpoints`… pouvait se bloquer avec un autre thread.
   Les réglages modifiés pendant l’inscription d’un runtime lui parviennent. Un crochet de débogage doit survivre aux
@@ -49,12 +55,10 @@ Corrigé sans nouveau refus :
   passe de 562 à 36 ns et `invokeConst` de 261 à 39 ns ; un thread seul paie environ 1 ns de plus
   (`docs/Validation.md`). Une inscription attend tous les lecteurs.
 
-Connu et non tranché : une méthode qui prend un `T&` non constant reçoit une copie, et ce qu’elle y écrit est perdu
-(constat B1). Renvoyez la valeur, ou prenez un `T*`, en attendant la décision.
-
 - Tests : `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
-  `cysigyr_refuses_view_return` / `_off`, et un cas dans `cysigyr_schema_and_cabi_regression`. Deux tests plus anciens
-  disaient le contraire de B3 et suivent la nouvelle règle (`AuditRegression`, `StaticDeclarationRegression`).
+  `cysigyr_refuses_view_return` / `_off`, et deux cas dans
+  `cysigyr_schema_and_cabi_regression`. Deux tests plus anciens disaient le contraire de B3 et suivent la nouvelle règle
+  (`AuditRegression`, `StaticDeclarationRegression`).
 - Validé avec CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
   `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
 

@@ -6,8 +6,8 @@
 //   cysokl::Result<bool> r = isEven(4);                                     // packs arguments on the stack
 //
 // operator() never allocates for its arguments: they are packed into Variants on the stack (strings as views,
-// boxed `const T&` as pointer views, valid for the duration of the call). The result is converted with
-// Variant::extract<R>().
+// boxed `const T&` as pointer views, valid for the duration of the call). A `T&` hands over the caller's object, which
+// the callee writes to. The result is converted with Variant::extract<R>().
 //
 // With CYSIGYR_ENABLED=0 the same class exists, header-only, as a plain C++ callable over std::function: code
 // written against ScriptFunction keeps compiling and running without CySigyr.

@@ -5,7 +5,7 @@ description: Declare canonical types and access their reflected members safely.
 section: Public API
 parent: architecture
 order: 30
-revision: 3
+revision: 4
 ---
 
 ## Declare members {#declarations}
@@ -71,7 +71,7 @@ Prefer registry dispatch for inherited members. Calling a cached `FieldMeta` or 
 
 ## Callables, containers and script attributes {#extensions}
 
-Methods can take and return `cysigyr::ScriptFunction<R(Args...)>`; `ParamMeta::callable` and `MethodMeta::returnCallable` describe the signature and the schema exports it. `const T&` parameters of boxed types bind to the argument's storage or pointer view without a copy. See [callables](doc:scripting#callables).
+Methods can take and return `cysigyr::ScriptFunction<R(Args...)>`; `ParamMeta::callable` and `MethodMeta::returnCallable` describe the signature and the schema exports it. `const T&` parameters of boxed types bind to the argument's storage or pointer view without a copy. A `T&` parameter is the caller's own object: pass `Variant::fromPtr(&object)` with exactly that type. The method's writes are then visible to the caller; a value, a number or a read-only pointer is refused with `InvalidArgument`. `ScriptFunction<R(T&)>` and `Signal<T&>` follow the same rule. See [callables](doc:scripting#callables).
 
 A method may return `cysokl::Status` or `cysokl::Result<T>` (0.2.2): the caller of `invoke` receives nothing (a void `Variant`) or the `T`, and a failed status is the failure of the call itself, which a script language raises as an error of the script. `MethodMeta::returnTypeId` names what the caller receives: `void` for `Status` and `Result<void>`, `T` for `Result<T>`.
 
