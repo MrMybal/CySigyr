@@ -517,6 +517,11 @@ if(CYSIGYR_BUILD_TESTS)
         cysigyr_add_test(cysigyr_method_result tests/MethodResultRegression.cpp)
 
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
+            # Findings of the 2026-12-22 library audit (B4, B5, ...).
+            cysigyr_add_test(cysigyr_audit_20261222_regression tests/Audit20261222Regression.cpp)
+        endif()
+
+        if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             cysigyr_add_test(cysigyr_script_contract_regression tests/ScriptContractRegression.cpp)
             # 0.2: execution contexts, asynchronous debugging (ScriptDebugGate), diagnostics ranges, callables.
             cysigyr_add_test(cysigyr_script_extensions_regression tests/ScriptExtensionsRegression.cpp)

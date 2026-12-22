@@ -643,6 +643,18 @@ public:
                 return *exact;
             }
             if (auto v = asF64()) {
+                if constexpr (std::is_same_v<Bare, f32>) {
+                    // A finite number no f32 is near is refused, never turned into an infinity. The f64 that round
+                    // to the largest f32 are kept: its shortest text ("3.4028235e38") reads as one of them.
+                    constexpr f64 kLargest = static_cast<f64>(std::numeric_limits<f32>::max());
+                    constexpr f64 kRoundsToInfinity = 340282356779733661637539395458142568448.0; // 2^128 - 2^103
+                    if (std::isfinite(*v) && std::fabs(*v) > kLargest) {
+                        if (std::fabs(*v) >= kRoundsToInfinity) {
+                            return cysokl::Status(cysokl::ErrorCode::OutOfRange, "Variant number out of target f32 range");
+                        }
+                        return *v > 0.0 ? std::numeric_limits<f32>::max() : std::numeric_limits<f32>::lowest();
+                    }
+                }
                 return static_cast<Bare>(*v);
             }
             return cysokl::Status(cysokl::ErrorCode::InvalidArgument, "Variant is not convertible to floating-point");
