@@ -169,6 +169,13 @@ public:
     /// Not concurrently with the unloading of a module that holds declarations.
     CYSIGYR_API usize registerStaticDeclarations();
 
+    /// The fields that an id does not reach through a derived type, one line each, sorted by type name: a derived
+    /// type numbers one of its fields like a field of another name in a base, or two of its bases do, and the lookup
+    /// by id finds the first (own fields, then each base in order). Names are not affected. Two fields of one name
+    /// are left out: a derived member hides the base's, as in C++. The registration accepts such a type, since the
+    /// base may be another author's: call this once everything is registered (tools, tests, start of a debug build).
+    [[nodiscard]] CYSIGYR_API std::vector<std::string> fieldIdCollisions() const;
+
     /// How many static declarations the process has, registered or not.
     [[nodiscard]] CYSIGYR_API static usize staticDeclarationCount() noexcept;
 

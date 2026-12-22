@@ -43,6 +43,11 @@ fields share a name or an id, or when two of its methods or signals share a name
 one name: a lookup would only ever find the first. Overloads therefore need a name each. The message names the type and
 the member: `Two methods of game.Foo are named "run" (each overload needs a name of its own)`.
 
+An explicit field id (`type.field<...>("hp", 1)`) must also be unique among the bases of the type: a lookup by id finds
+the derived field and never the base's (by name, both are found). Such a type is registered all the same, since the
+base may be another author's; `TypeRegistry::fieldIdCollisions()` lists these fields, one line each, and
+`registerStaticDeclarations()` logs them as warnings when tracing is on.
+
 ## Header Type-Name Pinning
 
 When `TypeId::of<MyType>()` or `AnyView::from(obj)` is used in translation units that do not contain `CYSIGYR_REFLECT`, declare the canonical name once in the type's header at global scope:

@@ -522,6 +522,11 @@ usize TypeRegistry::registerStaticDeclarations() {
          })) {
         registered += applyDeclaration(*declaration, *this) ? 1u : 0u;
     }
+#if CYSIGYR_DETAIL_TRACE_ON
+    for (const std::string& line : fieldIdCollisions()) {
+        CYSIGYR_TRACE_LOG(Warning, "CySigyr/Registry", line.c_str());
+    }
+#endif
     return registered;
 }
 
@@ -973,6 +978,65 @@ std::vector<std::shared_ptr<const EnumMeta>> TypeRegistry::enumsSnapshotSorted()
         }
     }
     return sortedByName(std::move(out));
+}
+
+namespace {
+
+/// Finds the fields an id does not reach from one type (TypeRegistry::fieldIdCollisions).
+struct FieldIdScan {
+    struct Reached {
+        const TypeMeta* type;
+        const FieldMeta* field;
+        usize branch;
+    };
+
+    const std::unordered_map<TypeId, const TypeMeta*>& types;
+    std::vector<std::string>& lines;
+    const TypeMeta& from;
+    std::unordered_map<u32, Reached> firstOfId{};
+
+    /// Same order as a lookup: own fields, then each base. `branch`: 0 for the type's own fields, then one per direct
+    /// base. What collides inside one branch is said when that base is scanned.
+    void visit(const TypeMeta& type, usize branch, u32 depth) {
+        for (const FieldMeta& field : type.fields) {
+            const auto [it, isFirst] = firstOfId.try_emplace(field.id.value(), Reached{&type, &field, branch});
+            const Reached& first = it->second;
+            if (isFirst || !field.id.isValid() || first.branch == branch || first.field->name == field.name) {
+                continue;
+            }
+            std::string line("Field \"");
+            line.append(field.name).append("\" of ").append(type.canonicalName);
+            line.append(" cannot be reached by id from ").append(from.canonicalName).append(": field \"");
+            line.append(first.field->name).append("\" of ").append(first.type->canonicalName);
+            lines.push_back(line.append(" has the same id (").append(std::to_string(field.id.value())).append(")"));
+        }
+        if (depth >= kMaxInheritanceDepth) {
+            return;
+        }
+        for (usize i = 0; i < type.bases.size(); ++i) {
+            if (const auto base = types.find(type.bases[i].baseTypeId); base != types.end()) {
+                visit(*base->second, depth == 0 ? i + 1 : branch, depth + 1);
+            }
+        }
+    }
+};
+
+} // namespace
+
+std::vector<std::string> TypeRegistry::fieldIdCollisions() const {
+    const auto snapshot = typesSnapshotSorted();
+    std::unordered_map<TypeId, const TypeMeta*> types;
+    types.reserve(snapshot.size());
+    for (const auto& type : snapshot) {
+        types.emplace(type->id, type.get());
+    }
+    std::vector<std::string> lines;
+    for (const auto& type : snapshot) {
+        if (!type->bases.empty()) {
+            FieldIdScan{types, lines, *type}.visit(*type, 0, 0);
+        }
+    }
+    return lines;
 }
 
 namespace {

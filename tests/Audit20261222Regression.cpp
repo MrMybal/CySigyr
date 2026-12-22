@@ -989,6 +989,77 @@ CYSIGYR_TEST(B7_ArgumentsThatConvertStillReachTheListeners) {
     CYSIGYR_CHECK(registry.emitSignal(view, "onPayload", boxed).ok() && last == 6.0);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// B8: a field id used again by a derived type hides the base's field, and nothing said so
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct A22Left {
+    i32 left = 1;
+    i32 shared = 2;
+};
+struct A22Right {
+    i32 right = 3;
+};
+struct A22Both : A22Left, A22Right {
+    i32 own = 4;
+    i32 shared = 5;
+};
+struct A22Below : A22Both {
+    i32 below = 6;
+};
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Left, "a22.Left");
+CYSIGYR_DECLARE_TYPE_NAME(A22Right, "a22.Right");
+CYSIGYR_DECLARE_TYPE_NAME(A22Both, "a22.Both");
+CYSIGYR_DECLARE_TYPE_NAME(A22Below, "a22.Below");
+
+CYSIGYR_TEST(B8_FieldIdsSharedWithABaseAreReported) {
+    TypeRegistry registry;
+    const auto has = [&](std::initializer_list<std::string_view> words) {
+        for (const std::string& line : registry.fieldIdCollisions()) {
+            if (std::all_of(words.begin(), words.end(),
+                            [&](std::string_view w) { return line.find(w) != std::string::npos; })) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Registered before its bases: they are looked at when the question is asked.
+    CYSIGYR_REQUIRE(reflectInto<A22Both>(registry, "a22.Both", [](TypeBuilder<A22Both>& type) {
+                        type.base<A22Left>();
+                        type.base<A22Right>();
+                        type.field<&A22Both::own>("own", 1);
+                        type.field<&A22Both::shared>("shared", 9);
+                    }).ok());
+    CYSIGYR_CHECK(registry.fieldIdCollisions().empty());
+    CYSIGYR_REQUIRE(reflectInto<A22Left>(registry, "a22.Left", [](TypeBuilder<A22Left>& type) {
+                        type.field<&A22Left::left>("left", 1);
+                        type.field<&A22Left::shared>("shared", 9);
+                    }).ok());
+    CYSIGYR_CHECK(registry.fieldIdCollisions().size() == 1); // "shared" is hidden by its name too: C++'s rule
+    CYSIGYR_CHECK(has({"a22.Both", "\"own\"", "a22.Left", "\"left\"", "1"}));
+
+    // Two bases, and a type further down that adds nothing to what is already said.
+    CYSIGYR_REQUIRE(reflectInto<A22Right>(registry, "a22.Right", [](TypeBuilder<A22Right>& type) {
+                        type.field<&A22Right::right>("right", 9);
+                    }).ok());
+    CYSIGYR_REQUIRE(reflectInto<A22Below>(registry, "a22.Below", [](TypeBuilder<A22Below>& type) {
+                        type.base<A22Both>();
+                        type.field<&A22Below::below>("below", 2);
+                    }).ok());
+    CYSIGYR_CHECK(registry.fieldIdCollisions().size() == 2);
+    CYSIGYR_CHECK(has({"a22.Both", "\"shared\"", "a22.Right", "\"right\"", "9"}));
+
+    // What the collision does: the id reaches the derived field, the name still reaches the base's.
+    const A22Both object;
+    CYSIGYR_CHECK(registry.getField(AnyView::from(object), FieldId{1}).value().tryGet<i32>() == 4);
+    CYSIGYR_CHECK(registry.getField(AnyView::from(object), "left").value().tryGet<i32>() == 1);
+}
+
 int main() {
     const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
     if (gThreadsStuck) {
