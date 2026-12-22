@@ -90,4 +90,35 @@ CYSIGYR_TEST(B4_ValuesThatFitOrAreAlreadyInfiniteStillPass) {
     CYSIGYR_CHECK(Variant(1e39).extract<f64>().value() == 1e39);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// B5: a whole floating-point number was refused by every unsigned parameter and field
+// ---------------------------------------------------------------------------------------------------
+
+CYSIGYR_TEST(B5_WholeRealIsAnUnsignedValue) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Numbers>(registry, "a22.Numbers", &describeNumbers).ok());
+    A22Numbers object;
+    const AnyMutView view = AnyMutView::from(object);
+
+    const Variant three[] = {Variant(3.0)};
+    CYSIGYR_CHECK(registry.invoke(view, "setU", three).ok());
+    CYSIGYR_CHECK(object.lastU == 3u);
+    CYSIGYR_CHECK(registry.setField(view, "u", Variant(4294967295.0)).ok() && object.u == 4294967295u);
+    CYSIGYR_CHECK(registry.setField(view, "b", Variant(255.0f)).ok() && object.b == 255u);
+    CYSIGYR_CHECK(registry.setField(view, "w", Variant(9223372036854775808.0)).ok() &&
+                  object.w == 9223372036854775808ull);
+    CYSIGYR_CHECK(Variant(0.0).asU64() == std::optional<u64>(0));
+    CYSIGYR_CHECK(Variant(-0.0).asU64() == std::optional<u64>(0));
+}
+
+CYSIGYR_TEST(B5_OtherRealsAreStillRefusedByUnsigned) {
+    CYSIGYR_CHECK(Variant(256.0).extract<u8>().status().code() == cysokl::ErrorCode::OutOfRange);
+    CYSIGYR_CHECK(Variant(4294967296.0).extract<u32>().status().code() == cysokl::ErrorCode::OutOfRange);
+    for (const f64 refused : {2.5, -1.0, 18446744073709551616.0, 1e300, std::numeric_limits<f64>::infinity(),
+                              std::numeric_limits<f64>::quiet_NaN()}) {
+        CYSIGYR_CHECK(!Variant(refused).asU64().has_value());
+        CYSIGYR_CHECK(Variant(refused).extract<u32>().failed());
+    }
+}
+
 int main() { return cysigyr::test::runAll("CySigyr.Audit20261222Regression"); }

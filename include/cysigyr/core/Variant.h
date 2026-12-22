@@ -599,7 +599,9 @@ public:
 
     // --- Coerced getters (useful for scripting runtimes & C ABI) -------------------------------
     [[nodiscard]] CYSIGYR_API std::optional<bool> asBool() const noexcept;
+    /// From a floating-point number: its whole part, when it is in range.
     [[nodiscard]] CYSIGYR_API std::optional<i64> asI64() const noexcept;
+    /// From a floating-point number: only a whole one, from zero up.
     [[nodiscard]] CYSIGYR_API std::optional<u64> asU64() const noexcept;
     [[nodiscard]] CYSIGYR_API std::optional<f64> asF64() const noexcept;
     [[nodiscard]] CYSIGYR_API std::optional<std::string_view> asStringView() const noexcept;

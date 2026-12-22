@@ -154,6 +154,18 @@ TypeId Variant::typeId() const noexcept {
     return TypeId{};
 }
 
+namespace {
+
+/// Exact or nothing: a fraction, a negative number, an infinity or a NaN is no unsigned value.
+[[nodiscard]] std::optional<u64> wholeToU64(f64 v) noexcept {
+    if (v >= 0.0 && v < 18446744073709551616.0 && std::trunc(v) == v) {
+        return static_cast<u64>(v);
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 std::optional<bool> Variant::asBool() const noexcept {
     switch (kind_) {
     case VariantKind::Bool: return loadPod<bool>();
@@ -228,6 +240,9 @@ std::optional<u64> Variant::asU64() const noexcept {
     case VariantKind::U16: return static_cast<u64>(loadPod<u16>());
     case VariantKind::U32: return static_cast<u64>(loadPod<u32>());
     case VariantKind::U64: return loadPod<u64>();
+    // Many script languages only have floating-point numbers.
+    case VariantKind::F32: return wholeToU64(static_cast<f64>(loadPod<f32>()));
+    case VariantKind::F64: return wholeToU64(loadPod<f64>());
     case VariantKind::Enum: {
         const i64 v = loadPod<EnumValue>().value;
         return v >= 0 ? std::optional<u64>(static_cast<u64>(v)) : std::nullopt;
