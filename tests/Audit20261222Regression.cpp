@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace cysigyr;
@@ -147,7 +148,7 @@ public:
 
     std::recursive_mutex vm;
     std::atomic<int> waitingForVm{0}; ///< Calls that asked for `vm` and do not have it yet.
-    std::function<void()> script;     ///< What invokeExport runs, `vm` held.
+    std::function<void()> script;     ///< What the next invokeExport runs, `vm` held.
 
     // What the host gave this runtime (guarded by vm).
     ScriptLimits limits{};
@@ -171,8 +172,8 @@ public:
     void tick(f32) override {}
     cysokl::Result<Variant> invokeExport(ScriptModuleHandle, std::string_view, cysokl::Span<const Variant>) override {
         const Vm lock(*this);
-        if (script) {
-            script();
+        if (const std::function<void()> run = std::exchange(script, nullptr)) {
+            run();
         }
         return Variant::makeVoid();
     }
@@ -282,7 +283,7 @@ using HostCall = std::function<void(ScriptHost&)>;
         ++state->returned;
         state->cv.notify_all();
     };
-    A22LockedRuntime* const runtime = state->fixture.runtime; // alive until its last call returned
+    A22LockedRuntime* const runtime = state->fixture.runtime; // `fromOutside` may destroy it: not used at the end
     runtime->script = [state, runtime, fromScript] {
         {
             const std::lock_guard lock(state->mutex);
@@ -316,7 +317,6 @@ using HostCall = std::function<void(ScriptHost&)>;
     if (bothReturned) {
         a.join();
         b.join();
-        runtime->script = nullptr; // breaks the state -> runtime -> script -> state cycle
     } else {
         gThreadsStuck = true;
         a.detach();
@@ -580,6 +580,110 @@ CYSIGYR_TEST(B3_RefusalsFollowTheDeclarationsThatRemain) {
     higher.reset();
     CYSIGYR_CHECK(registry.staticRegistrationFailures().empty());
     CYSIGYR_CHECK(plugHas(registry, "three"));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// O1: readers take one part of the registry's lock each; writers take them all
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct A22Root {
+    i32 root = 11;
+};
+struct A22Branch : A22Root {
+    i32 branch = 22;
+};
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Root, "a22.Root");
+CYSIGYR_DECLARE_TYPE_NAME(A22Branch, "a22.Branch");
+
+namespace {
+
+void describeRoot(TypeBuilder<A22Root>& type) { type.field<&A22Root::root>("root"); }
+void describeBranch(TypeBuilder<A22Branch>& type) {
+    type.base<A22Root>();
+    type.field<&A22Branch::branch>("branch");
+}
+
+[[nodiscard]] bool fieldIs(const TypeRegistry& registry, AnyView view, std::string_view name, i32 expected) {
+    const auto value = registry.getField(view, name);
+    return value.ok() && value.value().tryGet<i32>() == expected;
+}
+
+} // namespace
+
+CYSIGYR_TEST(O1_ReadersSeeEveryRegistrationWhateverTheirThread) {
+    // More threads than the lock has parts, so that some of them share one. A module comes and goes meanwhile.
+    constexpr int kReaders = 20;
+    constexpr int kReloads = 60;
+    const ModuleId plugin = ModuleId::fromName("a22.reload");
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Root>(registry, "a22.Root", &describeRoot).ok());
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> wrong{0};
+    std::atomic<int> epoch{0}; // odd: the module is registered, and stays so until every reader has seen it
+    std::atomic<int> seen{0};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < kReaders; ++i) {
+        readers.emplace_back([&]() {
+            const A22Branch object;
+            const AnyView view = AnyView::from(object);
+            const AnyView rootView = AnyView::from(static_cast<const A22Root&>(object));
+            int lastSeen = 0;
+            FieldLookupResult held; // outlives the module it comes from
+            while (!stop.load(std::memory_order_acquire)) {
+                wrong += fieldIs(registry, rootView, "root", 11) ? 0 : 1;
+                const auto branch = registry.getField(view, "branch"); // there or not, never something else
+                wrong += (branch.ok() ? branch.value().tryGet<i32>() == 22
+                                      : branch.status().code() == cysokl::ErrorCode::NotFound)
+                             ? 0
+                             : 1;
+                const int now = epoch.load(std::memory_order_acquire);
+                if (now != lastSeen) { // a stable phase: what this thread cached before must not show
+                    const bool registered = now % 2 != 0;
+                    wrong += fieldIs(registry, view, "branch", 22) == registered ? 0 : 1;
+                    wrong += fieldIs(registry, view, "root", 11) == registered ? 0 : 1;
+                    if (registered) {
+                        held = registry.findFieldRecursive(view.typeId(), "branch");
+                        wrong += held ? 0 : 1;
+                    } else if (held) {
+                        wrong += held.field->name == "branch" && held.declaringType->canonicalName == "a22.Branch" ? 0 : 1;
+                        held = FieldLookupResult{};
+                    }
+                    lastSeen = now;
+                    seen.fetch_add(1, std::memory_order_acq_rel);
+                }
+            }
+        });
+    }
+    const auto announce = [&](int value) {
+        seen.store(0, std::memory_order_release);
+        epoch.store(value, std::memory_order_release);
+        while (seen.load(std::memory_order_acquire) != kReaders) {
+            std::this_thread::yield();
+        }
+    };
+    int notReleased = 0;
+    for (int reload = 0; reload < kReloads; ++reload) {
+        wrong += reflectInto<A22Branch>(registry, "a22.Branch", &describeBranch, plugin).ok() ? 0 : 1;
+        const std::weak_ptr<const TypeMeta> meta = registry.findTypeShared(TypeId::of<A22Branch>());
+        announce(2 * reload + 1);
+        wrong += registry.unregisterModule(plugin) == 1 ? 0 : 1;
+        announce(2 * reload + 2);
+        // Nobody holds a result any more: no thread may keep the description of a module that is gone, whose
+        // functions may be unloaded next.
+        notReleased += meta.expired() ? 0 : 1;
+    }
+    stop.store(true, std::memory_order_release);
+    for (std::thread& reader : readers) {
+        reader.join();
+    }
+    CYSIGYR_CHECK(wrong.load() == 0);
+    CYSIGYR_CHECK(notReleased == 0);
 }
 
 int main() {

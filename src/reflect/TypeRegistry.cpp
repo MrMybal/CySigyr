@@ -254,6 +254,32 @@ struct FlatMemberIndex {
 #endif
 };
 
+/// A FlatMemberIndex as one part of the registry's lock sees it. A lookup result holds the TypeMeta that declares
+/// the member: counted on the TypeMeta itself, that would be one counter for every thread. Each part has its own.
+struct ShardIndex {
+    /// A reference to a TypeMeta, on cache lines no other counter is on.
+    struct Owner {
+        std::shared_ptr<const TypeMeta> meta;
+        byte padding[128 - sizeof(std::shared_ptr<const TypeMeta>)];
+    };
+
+    std::shared_ptr<const FlatMemberIndex> index;
+    std::vector<std::shared_ptr<const TypeMeta>> owners; ///< As in `index`, each counted by an Owner of this part.
+
+    explicit ShardIndex(std::shared_ptr<const FlatMemberIndex> shared) : index(std::move(shared)) {
+        owners.reserve(index->owners.size());
+        for (const std::shared_ptr<const TypeMeta>& meta : index->owners) {
+            auto owner = std::make_shared<Owner>();
+            owner->meta = meta;
+            owners.emplace_back(std::move(owner), meta.get());
+        }
+    }
+};
+
+struct ShardIndexes {
+    std::unordered_map<TypeId, ShardIndex> byType;
+};
+
 } // namespace detail
 
 namespace {
@@ -288,7 +314,7 @@ void flattenInto(const TypeMap& types, TypeId typeId, isize offset, u32 depth, d
 }
 
 template <typename ResultT, typename MemberT>
-[[nodiscard]] ResultT flatResult(const detail::FlatMemberIndex& idx, const detail::FlatEntry<MemberT>* e) noexcept {
+[[nodiscard]] ResultT flatResult(const detail::ShardIndex& idx, const detail::FlatEntry<MemberT>* e) noexcept {
     if (e == nullptr) {
         return ResultT{};
     }
@@ -296,37 +322,106 @@ template <typename ResultT, typename MemberT>
     return ResultT{e->member, e->offset, e->declaringTypeId, idx.owners[e->owner]};
 }
 
+/// The part of every registry's lock the calling thread reads through: threads take them in turn.
+[[nodiscard]] usize threadShard(usize shardCount) noexcept {
+    constinit static std::atomic<u32> gNextThread{0};
+    constexpr u32 kNone = ~u32{0};
+    constinit thread_local u32 index = kNone;
+    if (index == kNone) {
+        index = gNextThread.fetch_add(1, std::memory_order_relaxed) % 0x8000'0000u;
+    }
+    return index % shardCount;
+}
+
 } // namespace
+
+class TypeRegistry::ReadLock {
+public:
+    explicit ReadLock(const TypeRegistry& registry) noexcept : lock_(registry.shards_[threadShard(kLockShards)].mutex) {}
+
+private:
+    std::shared_lock<std::shared_mutex> lock_;
+};
+
+class TypeRegistry::WriteLock {
+public:
+    explicit WriteLock(const TypeRegistry& registry) noexcept : registry_(registry) {
+        for (detail::RegistryLockShard& shard : registry_.shards_) {
+            shard.mutex.lock();
+        }
+    }
+    ~WriteLock() {
+        for (detail::RegistryLockShard& shard : registry_.shards_) {
+            shard.mutex.unlock();
+        }
+    }
+    CY_NON_COPYABLE_NON_MOVABLE(WriteLock);
+
+private:
+    const TypeRegistry& registry_;
+};
+
+class TypeRegistry::StaleIndexes {
+public:
+    /// Caller holds the WriteLock, and declared this object before it. Allocates nothing.
+    void take(TypeRegistry& registry) noexcept {
+        for (usize i = 0; i < kLockShards; ++i) {
+            shards_[i].swap(registry.shards_[i].indexes);
+        }
+        shared_.swap(registry.flatIndex_);
+    }
+
+private:
+    std::shared_ptr<detail::ShardIndexes> shards_[kLockShards];
+    decltype(TypeRegistry::flatIndex_) shared_;
+};
 
 template <typename Fn>
 auto TypeRegistry::withFlatIndex(TypeId typeId, Fn&& fn) const noexcept {
+    detail::RegistryLockShard& shard = shards_[threadShard(kLockShards)];
+    const auto cached = [&]() noexcept -> const detail::ShardIndex* {
+        if (shard.indexes == nullptr) {
+            return nullptr;
+        }
+        const auto it = shard.indexes->byType.find(typeId);
+        return it != shard.indexes->byType.end() ? &it->second : nullptr;
+    };
     {
-        std::shared_lock lock(mutex_);
-        if (const auto it = flatIndex_.find(typeId); it != flatIndex_.end()) {
-            return fn(it->second.get());
+        std::shared_lock lock(shard.mutex);
+        if (const detail::ShardIndex* const idx = cached()) {
+            return fn(idx);
         }
         if (types_.find(typeId) == types_.end()) {
-            return fn(nullptr);
+            return fn(static_cast<const detail::ShardIndex*>(nullptr));
         }
     }
-    // Miss: build under the exclusive lock (once per type until the next registration change).
-    std::unique_lock lock(mutex_);
-    if (const auto it = flatIndex_.find(typeId); it != flatIndex_.end()) {
-        return fn(it->second.get());
+    // Miss (once per type and per part of the lock, until the next registration change): only this part is taken
+    // exclusively, the threads that read through another one go on. No writer can be in: it needs every part.
+    std::unique_lock lock(shard.mutex);
+    const detail::ShardIndex* idx = cached();
+    if (idx == nullptr && types_.find(typeId) != types_.end()) {
+        try {
+            std::shared_ptr<const detail::FlatMemberIndex> shared;
+            {
+                std::lock_guard indexLock(flatIndexMutex_);
+                if (const auto it = flatIndex_.find(typeId); it != flatIndex_.end()) {
+                    shared = it->second;
+                } else {
+                    auto built = std::make_shared<detail::FlatMemberIndex>();
+                    flattenInto(types_, typeId, 0, 0, *built);
+                    shared = std::move(built);
+                    flatIndex_.emplace(typeId, shared);
+                }
+            }
+            if (shard.indexes == nullptr) {
+                shard.indexes = std::make_shared<detail::ShardIndexes>();
+            }
+            idx = &shard.indexes->byType.try_emplace(typeId, std::move(shared)).first->second;
+        } catch (...) {
+            idx = nullptr; // Out of memory: callers fall back to the recursive search.
+        }
     }
-    if (types_.find(typeId) == types_.end()) {
-        return fn(nullptr);
-    }
-    const detail::FlatMemberIndex* built = nullptr;
-    try {
-        auto idx = std::make_shared<detail::FlatMemberIndex>();
-        flattenInto(types_, typeId, 0, 0, *idx);
-        built = idx.get();
-        flatIndex_.emplace(typeId, std::move(idx));
-    } catch (...) {
-        built = nullptr; // Out of memory: callers fall back to the recursive search.
-    }
-    return fn(built);
+    return fn(idx);
 }
 
 TypeRegistry& TypeRegistry::global() noexcept {
@@ -387,7 +482,7 @@ void TypeRegistry::admitRefusedDeclarations(const u64* freed, usize count) {
 }
 
 void TypeRegistry::eraseStaticRegistrationFailure(std::string_view canonicalName) noexcept {
-    std::unique_lock lock(mutex_);
+    const WriteLock lock(*this);
     const auto it = std::find_if(staticRegistrationFailures_.begin(), staticRegistrationFailures_.end(),
                                  [&](const std::string& entry) {
                                      return entry.size() > canonicalName.size() && entry[canonicalName.size()] == ':' &&
@@ -472,8 +567,8 @@ cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
     fillNameHashes(meta);
     auto owned = std::make_shared<const TypeMeta>(std::move(meta));
 
-    decltype(flatIndex_) staleIndex; // destroyed after the lock is released
-    std::unique_lock lock(mutex_);
+    StaleIndexes stale; // destroyed after the lock is released
+    const WriteLock lock(*this);
     if (const auto it = types_.find(owned->id); it != types_.end()) {
         if (it->second->canonicalName != owned->canonicalName) {
             return cysokl::Status(cysokl::ErrorCode::Internal, "TypeId XXH64 hash collision between distinct names");
@@ -485,7 +580,7 @@ cysokl::Status TypeRegistry::registerType(TypeMeta meta) {
     }
     const TypeId id = owned->id;
     types_.emplace(id, std::move(owned));
-    staleIndex.swap(flatIndex_); // a new type can be a base of an already indexed type
+    stale.take(*this); // a new type can be a base of an already indexed type
     generation_.store(nextGeneration(), std::memory_order_release);
     CYSIGYR_TRACE_VALUE_SET(kTraceTypeCount, static_cast<u64>(types_.size()));
     return cysokl::Status::success();
@@ -501,7 +596,7 @@ cysokl::Status TypeRegistry::registerEnum(EnumMeta meta) {
     CYSIGYR_TRACE_SCOPE("CySigyr/Registry/RegisterEnum");
     auto owned = std::make_shared<const EnumMeta>(std::move(meta));
 
-    std::unique_lock lock(mutex_);
+    const WriteLock lock(*this);
     if (const auto it = enums_.find(owned->id); it != enums_.end()) {
         if (it->second->canonicalName != owned->canonicalName) {
             return cysokl::Status(cysokl::ErrorCode::Internal, "Enum TypeId XXH64 hash collision");
@@ -519,11 +614,11 @@ cysokl::Status TypeRegistry::registerEnum(EnumMeta meta) {
 
 bool TypeRegistry::removeOne(TypeId id, bool isEnum, bool checkOwner, ModuleId ownerModule) {
     std::shared_ptr<const void> doomed; // keeps the metadata alive while listeners run
-    decltype(flatIndex_) staleIndex;
+    StaleIndexes stale;
     ModuleId removedOwner{};
     std::vector<IModuleLifecycleListener*> listenersSnapshot;
     {
-        std::unique_lock lock(mutex_);
+        const WriteLock lock(*this);
         if (isEnum) {
             const auto it = enums_.find(id);
             if (it == enums_.end() || (checkOwner && it->second->moduleId != ownerModule)) {
@@ -540,7 +635,7 @@ bool TypeRegistry::removeOne(TypeId id, bool isEnum, bool checkOwner, ModuleId o
             removedOwner = it->second->moduleId;
             doomed = std::move(it->second);
             types_.erase(it);
-            staleIndex.swap(flatIndex_);
+            stale.take(*this);
         }
         generation_.store(nextGeneration(), std::memory_order_release);
         listenersSnapshot = listeners_;
@@ -572,9 +667,9 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
     std::vector<std::shared_ptr<const TypeMeta>> doomedTypes;
     std::vector<std::shared_ptr<const EnumMeta>> doomedEnums;
     std::vector<IModuleLifecycleListener*> listenersSnapshot;
-    decltype(flatIndex_) staleIndex;
+    StaleIndexes stale;
     {
-        std::unique_lock lock(mutex_);
+        const WriteLock lock(*this);
         for (auto it = types_.begin(); it != types_.end();) {
             if (it->second->moduleId == moduleId) {
                 doomedTypes.push_back(std::move(it->second));
@@ -585,7 +680,7 @@ usize TypeRegistry::unregisterModule(ModuleId moduleId) {
             }
         }
         if (!doomedTypes.empty()) {
-            staleIndex.swap(flatIndex_);
+            stale.take(*this);
         }
         for (auto it = enums_.begin(); it != enums_.end();) {
             if (it->second->moduleId == moduleId) {
@@ -634,7 +729,7 @@ void TypeRegistry::addModuleListener(IModuleLifecycleListener* listener) {
     if (listener == nullptr) {
         return;
     }
-    std::unique_lock lock(mutex_);
+    const WriteLock lock(*this);
     if (std::find(listeners_.begin(), listeners_.end(), listener) == listeners_.end()) {
         listeners_.push_back(listener);
     }
@@ -644,7 +739,7 @@ void TypeRegistry::removeModuleListener(IModuleLifecycleListener* listener) {
     if (listener == nullptr) {
         return;
     }
-    std::unique_lock lock(mutex_);
+    const WriteLock lock(*this);
     listeners_.erase(std::remove(listeners_.begin(), listeners_.end(), listener), listeners_.end());
 }
 
@@ -653,11 +748,11 @@ void TypeRegistry::clear() {
     TypeMap doomedTypes;
     std::unordered_map<TypeId, std::shared_ptr<const EnumMeta>> doomedEnums;
     std::vector<IModuleLifecycleListener*> listenersSnapshot;
-    decltype(flatIndex_) staleIndex;
+    StaleIndexes stale;
     {
-        std::unique_lock lock(mutex_);
+        const WriteLock lock(*this);
         doomedTypes.swap(types_);
-        staleIndex.swap(flatIndex_);
+        stale.take(*this);
         generation_.store(nextGeneration(), std::memory_order_release);
         doomedEnums.swap(enums_);
         staticRegistrationFailures_.clear(); // the declarations are retried on the next registerStaticDeclarations
@@ -686,7 +781,7 @@ void TypeRegistry::clear() {
 }
 
 std::vector<std::string> TypeRegistry::staticRegistrationFailures() const {
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     return staticRegistrationFailures_;
 }
 
@@ -695,7 +790,7 @@ void TypeRegistry::recordStaticRegistrationFailure(std::string_view canonicalNam
     entry += ": ";
     entry += status.message();
     CYSIGYR_TRACE_LOG(Warning, "CySigyr/Registry", entry.c_str());
-    std::unique_lock lock(mutex_);
+    const WriteLock lock(*this);
     staticRegistrationFailures_.push_back(std::move(entry));
 }
 
@@ -703,7 +798,7 @@ const TypeMeta* TypeRegistry::findType(TypeId id) const noexcept {
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = types_.find(id);
     return it != types_.end() ? it->second.get() : nullptr;
 }
@@ -713,7 +808,7 @@ const TypeMeta* TypeRegistry::findType(std::string_view canonicalName) const noe
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = types_.find(id);
     if (it != types_.end() && it->second->canonicalName == canonicalName) {
         return it->second.get();
@@ -725,7 +820,7 @@ std::shared_ptr<const TypeMeta> TypeRegistry::findTypeShared(TypeId id) const no
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = types_.find(id);
     return it != types_.end() ? it->second : nullptr;
 }
@@ -734,7 +829,7 @@ const EnumMeta* TypeRegistry::findEnum(TypeId id) const noexcept {
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = enums_.find(id);
     return it != enums_.end() ? it->second.get() : nullptr;
 }
@@ -744,7 +839,7 @@ const EnumMeta* TypeRegistry::findEnum(std::string_view canonicalName) const noe
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = enums_.find(id);
     if (it != enums_.end() && it->second->canonicalName == canonicalName) {
         return it->second.get();
@@ -756,27 +851,27 @@ std::shared_ptr<const EnumMeta> TypeRegistry::findEnumShared(TypeId id) const no
     if (!id.isValid()) {
         return nullptr;
     }
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     const auto it = enums_.find(id);
     return it != enums_.end() ? it->second : nullptr;
 }
 
 usize TypeRegistry::typeCount() const noexcept {
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     return types_.size();
 }
 
 u64 TypeRegistry::generation() const noexcept { return generation_.load(std::memory_order_acquire); }
 
 usize TypeRegistry::enumCount() const noexcept {
-    std::shared_lock lock(mutex_);
+    const ReadLock lock(*this);
     return enums_.size();
 }
 
 std::vector<const TypeMeta*> TypeRegistry::allTypesSorted() const {
     std::vector<const TypeMeta*> out;
     {
-        std::shared_lock lock(mutex_);
+        const ReadLock lock(*this);
         out.reserve(types_.size());
         for (const auto& [id, ptr] : types_) {
             out.push_back(ptr.get());
@@ -788,7 +883,7 @@ std::vector<const TypeMeta*> TypeRegistry::allTypesSorted() const {
 std::vector<const EnumMeta*> TypeRegistry::allEnumsSorted() const {
     std::vector<const EnumMeta*> out;
     {
-        std::shared_lock lock(mutex_);
+        const ReadLock lock(*this);
         out.reserve(enums_.size());
         for (const auto& [id, ptr] : enums_) {
             out.push_back(ptr.get());
@@ -800,7 +895,7 @@ std::vector<const EnumMeta*> TypeRegistry::allEnumsSorted() const {
 std::vector<std::shared_ptr<const TypeMeta>> TypeRegistry::typesSnapshotSorted() const {
     std::vector<std::shared_ptr<const TypeMeta>> out;
     {
-        std::shared_lock lock(mutex_);
+        const ReadLock lock(*this);
         out.reserve(types_.size());
         for (const auto& [id, ptr] : types_) {
             out.push_back(ptr);
@@ -812,7 +907,7 @@ std::vector<std::shared_ptr<const TypeMeta>> TypeRegistry::typesSnapshotSorted()
 std::vector<std::shared_ptr<const EnumMeta>> TypeRegistry::enumsSnapshotSorted() const {
     std::vector<std::shared_ptr<const EnumMeta>> out;
     {
-        std::shared_lock lock(mutex_);
+        const ReadLock lock(*this);
         out.reserve(enums_.size());
         for (const auto& [id, ptr] : enums_) {
             out.push_back(ptr);
@@ -859,11 +954,11 @@ bool TypeRegistry::computeBaseOffset(TypeId derived, TypeId base, isize& outOffs
         outOffset = 0;
         return true;
     }
-    return withFlatIndex(derived, [&](const detail::FlatMemberIndex* idx) noexcept -> bool {
+    return withFlatIndex(derived, [&](const detail::ShardIndex* idx) noexcept -> bool {
         if (idx == nullptr) {
             return computeBaseOffsetLocked(types_, derived, base, 0, outOffset, 0);
         }
-        for (const auto& [ancestor, offset] : idx->ancestors) {
+        for (const auto& [ancestor, offset] : idx->index->ancestors) {
             if (ancestor == base) {
                 outOffset = offset;
                 return true;
@@ -891,9 +986,9 @@ AnyMutView TypeRegistry::castToBase(AnyMutView instance, TypeId baseTypeId) cons
 
 FieldLookupResult TypeRegistry::findFieldRecursive(TypeId typeId, std::string_view fieldName) const noexcept {
     const u64 hash = cysokl::xxh64(fieldName);
-    return withFlatIndex(typeId, [&](const detail::FlatMemberIndex* idx) noexcept {
-        if (idx != nullptr && !idx->fields.nameCollision) {
-            return flatResult<FieldLookupResult>(*idx, idx->fields.findByName(hash, fieldName));
+    return withFlatIndex(typeId, [&](const detail::ShardIndex* idx) noexcept {
+        if (idx != nullptr && !idx->index->fields.nameCollision) {
+            return flatResult<FieldLookupResult>(*idx, idx->index->fields.findByName(hash, fieldName));
         }
         return lookupLocked<FieldLookupResult, FieldMeta>(
             types_, typeId, [&](const TypeMeta& t) noexcept { return t.findFieldByNameHash(hash, fieldName); });
@@ -901,9 +996,9 @@ FieldLookupResult TypeRegistry::findFieldRecursive(TypeId typeId, std::string_vi
 }
 
 FieldLookupResult TypeRegistry::findFieldByIdRecursive(TypeId typeId, FieldId fieldId) const noexcept {
-    return withFlatIndex(typeId, [&](const detail::FlatMemberIndex* idx) noexcept {
+    return withFlatIndex(typeId, [&](const detail::ShardIndex* idx) noexcept {
         if (idx != nullptr) {
-            return flatResult<FieldLookupResult>(*idx, idx->fields.findById(fieldId.value()));
+            return flatResult<FieldLookupResult>(*idx, idx->index->fields.findById(fieldId.value()));
         }
         return lookupLocked<FieldLookupResult, FieldMeta>(
             types_, typeId, [&](const TypeMeta& t) noexcept { return t.findFieldById(fieldId); });
@@ -1049,9 +1144,9 @@ cysokl::Status TypeRegistry::setFieldPath(AnyMutView instance, std::string_view 
 
 MethodLookupResult TypeRegistry::findMethodRecursive(TypeId typeId, std::string_view methodName) const noexcept {
     const u64 hash = cysokl::xxh64(methodName);
-    return withFlatIndex(typeId, [&](const detail::FlatMemberIndex* idx) noexcept {
-        if (idx != nullptr && !idx->methods.nameCollision) {
-            return flatResult<MethodLookupResult>(*idx, idx->methods.findByName(hash, methodName));
+    return withFlatIndex(typeId, [&](const detail::ShardIndex* idx) noexcept {
+        if (idx != nullptr && !idx->index->methods.nameCollision) {
+            return flatResult<MethodLookupResult>(*idx, idx->index->methods.findByName(hash, methodName));
         }
         return lookupLocked<MethodLookupResult, MethodMeta>(
             types_, typeId, [&](const TypeMeta& t) noexcept { return t.findMethodByNameHash(hash, methodName); });
@@ -1059,9 +1154,9 @@ MethodLookupResult TypeRegistry::findMethodRecursive(TypeId typeId, std::string_
 }
 
 MethodLookupResult TypeRegistry::findMethodByIdRecursive(TypeId typeId, MethodId methodId) const noexcept {
-    return withFlatIndex(typeId, [&](const detail::FlatMemberIndex* idx) noexcept {
+    return withFlatIndex(typeId, [&](const detail::ShardIndex* idx) noexcept {
         if (idx != nullptr) {
-            return flatResult<MethodLookupResult>(*idx, idx->methods.findById(methodId.value()));
+            return flatResult<MethodLookupResult>(*idx, idx->index->methods.findById(methodId.value()));
         }
         return lookupLocked<MethodLookupResult, MethodMeta>(
             types_, typeId, [&](const TypeMeta& t) noexcept { return t.findMethodById(methodId); });
@@ -1070,9 +1165,9 @@ MethodLookupResult TypeRegistry::findMethodByIdRecursive(TypeId typeId, MethodId
 
 SignalLookupResult TypeRegistry::findSignalRecursive(TypeId typeId, std::string_view signalName) const noexcept {
     const u64 hash = cysokl::xxh64(signalName);
-    return withFlatIndex(typeId, [&](const detail::FlatMemberIndex* idx) noexcept {
-        if (idx != nullptr && !idx->signals.nameCollision) {
-            return flatResult<SignalLookupResult>(*idx, idx->signals.findByName(hash, signalName));
+    return withFlatIndex(typeId, [&](const detail::ShardIndex* idx) noexcept {
+        if (idx != nullptr && !idx->index->signals.nameCollision) {
+            return flatResult<SignalLookupResult>(*idx, idx->index->signals.findByName(hash, signalName));
         }
         return lookupLocked<SignalLookupResult, SignalMeta>(
             types_, typeId, [&](const TypeMeta& t) noexcept { return t.findSignalByNameHash(hash, signalName); });

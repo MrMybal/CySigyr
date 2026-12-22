@@ -6,6 +6,7 @@
 //   - Signal::emit to dynamic raw listener
 //   - TypeRegistry dispatch by name / id through a 3-level inheritance chain
 //   - Callables: Variant copy, ScriptCallable::call, ScriptFunction call
+//   - TypeRegistry dispatch from 1, 4 and 8 threads at once, each on an object of its own
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 
@@ -17,6 +18,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -130,6 +133,54 @@ static bool runBench(const char* label, cysigyr::u64 iters, Fn&& fn) {
     std::printf("  %-36s : %6.2f ns/op  (%llu iters, heap allocs: %zu)\n", label, nsPerOp,
                 static_cast<unsigned long long>(iters), deltaAllocs);
     return deltaAllocs == 0;
+}
+
+/// Every thread runs `fn(object)` on a BenchLeaf of its own; prints the time of one call, as each thread sees it
+/// (the best of a few rounds: whatever else the machine runs only adds to it). Without contention it is the same
+/// whatever the number of threads.
+template <typename Fn>
+static void runThreadsBench(const char* label, const Fn& fn) {
+    constexpr cysigyr::u64 kItersPerThread = 200'000;
+    constexpr int kRounds = 5;
+    std::printf("  %-36s :", label);
+    for (const unsigned threadCount : {1u, 4u, 8u}) {
+        double best = 0.0;
+        for (int round = 0; round < kRounds; ++round) {
+            std::atomic<unsigned> ready{0};
+            std::atomic<bool> go{false};
+            std::vector<double> nsPerOp(threadCount, 0.0);
+            std::vector<std::thread> threads;
+            for (unsigned t = 0; t < threadCount; ++t) {
+                threads.emplace_back([&, t]() {
+                    BenchLeaf leaf{};
+                    for (int i = 0; i < 1000; ++i) {
+                        fn(leaf);
+                    }
+                    ready.fetch_add(1);
+                    while (!go.load(std::memory_order_acquire)) {
+                    }
+                    const auto t0 = Clock::now();
+                    for (cysigyr::u64 i = 0; i < kItersPerThread; ++i) {
+                        fn(leaf);
+                    }
+                    nsPerOp[t] = std::chrono::duration<double, std::nano>(Clock::now() - t0).count() /
+                                 static_cast<double>(kItersPerThread);
+                });
+            }
+            while (ready.load() != threadCount) {
+                std::this_thread::yield();
+            }
+            go.store(true, std::memory_order_release);
+            double mean = 0.0;
+            for (unsigned t = 0; t < threadCount; ++t) {
+                threads[t].join();
+                mean += nsPerOp[t] / threadCount;
+            }
+            best = round == 0 || mean < best ? mean : best;
+        }
+        std::printf("  %u thread%s %6.1f ns", threadCount, threadCount > 1 ? "s" : " ", best);
+    }
+    std::printf("\n");
 }
 
 int main() {
@@ -278,6 +329,24 @@ int main() {
     allZeroAlloc &= runBench("Registry::castToBase (2 levels)", kIters, [&]() {
         const AnyView baseView = reg.castToBase(leafConst, TypeId::of<BenchBase>());
         sink = sink + (baseView.isValid() ? 1.0 : 0.0);
+    });
+
+    std::printf("[cysigyr] Dispatch from several threads (%u logical cores), time of one call:\n",
+                std::thread::hardware_concurrency());
+    runThreadsBench("Registry::getField (own, name)", [&](BenchLeaf& object) {
+        const auto r = reg.getField(AnyView::from(object), "l5");
+        object.l0 += r.value().tryGet<i32>().value_or(0);
+    });
+    runThreadsBench("Registry::getField (2 bases up, id)", [&](BenchLeaf& object) {
+        const auto r = reg.getField(AnyView::from(object), b5Id);
+        object.l0 += r.value().tryGet<i32>().value_or(0);
+    });
+    runThreadsBench("Registry::setField (2 bases up, name)", [&](BenchLeaf& object) {
+        reg.setField(AnyMutView::from(object), "b4", Variant(object.l0)).ignore();
+    });
+    runThreadsBench("Registry::invoke (2 bases up, id)", [&](BenchLeaf& object) {
+        const auto r = reg.invokeConst(AnyView::from(object), baseValueId);
+        object.l0 += r.value().tryGet<i32>().value_or(0);
     });
 
     if (!allZeroAlloc) {

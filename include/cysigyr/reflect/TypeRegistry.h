@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -39,6 +40,17 @@ namespace detail {
 /// Per-type flattened member index (own + inherited fields/methods/signals with their base offsets),
 /// built lazily on first lookup and dropped whenever the set of registered types changes.
 struct FlatMemberIndex;
+
+/// What one part of the registry's lock keeps of the flattened indexes (TypeRegistry.cpp).
+struct ShardIndexes;
+
+/// One part of the registry's lock. A reader takes one part, always the same for a given thread; a writer takes
+/// them all. Threads that only read therefore write to different cache lines.
+struct RegistryLockShard {
+    std::shared_mutex mutex;
+    std::shared_ptr<ShardIndexes> indexes; ///< Guarded by `mutex`. Made on the part's first lookup.
+    byte padding[128 - (sizeof(std::shared_mutex) + sizeof(std::shared_ptr<ShardIndexes>)) % 128];
+};
 
 /// One CYSIGYR_REFLECT / CYSIGYR_REFLECT_ENUM declaration. The static object the macro makes is a link of a
 /// process-wide list: making it allocates nothing and touches no registry, so it is harmless before main() and
@@ -119,6 +131,9 @@ struct SignalLookupResult {
 /// Inheritance-aware lookups (findFieldRecursive, getField, invoke, castToBase, ...) resolve through a cached,
 /// flattened per-type index: one hash probe regardless of hierarchy depth or member count. The cache is built
 /// on the first lookup of a type and invalidated by any type registration / unregistration.
+///
+/// Lookups and dispatch from several threads do not slow each other down (as long as there are not many more
+/// threads than parts of the lock); a registration or an unregistration waits for all of them.
 class TypeRegistry {
 public:
     TypeRegistry() = default;
@@ -309,16 +324,25 @@ private:
     /// Removes one entry of `canonicalName` from staticRegistrationFailures_, if there is one.
     void eraseStaticRegistrationFailure(std::string_view canonicalName) noexcept;
 
-    /// Runs `fn(const detail::FlatMemberIndex*)` under the registry lock (nullptr: type not registered, or the
-    /// index could not be built). Builds and caches the index on a miss. Defined in TypeRegistry.cpp only.
+    // All of these are defined in TypeRegistry.cpp only.
+    class ReadLock;     ///< The calling thread's part of the lock, shared.
+    class WriteLock;    ///< Every part of the lock, exclusive.
+    class StaleIndexes; ///< Indexes taken out under a WriteLock, destroyed after it.
+
+    /// Runs `fn(const detail::ShardIndex*)` under the registry lock (nullptr: type not registered, or the index
+    /// could not be built). Builds and caches the index on a miss.
     template <typename Fn>
     auto withFlatIndex(TypeId typeId, Fn&& fn) const noexcept;
 
-    mutable std::shared_mutex mutex_;
+    static constexpr usize kLockShards = 16;
+    /// Together, the lock of everything below. Lock order: the parts by index, then flatIndexMutex_.
+    mutable detail::RegistryLockShard shards_[kLockShards];
     std::atomic<u64> generation_{0}; ///< Set to a fresh unique value under the exclusive lock on every change.
     std::unordered_map<TypeId, std::shared_ptr<const TypeMeta>> types_;
-    /// Lazily built flattened indexes. Written only under the exclusive lock; cleared on every type change.
+    /// Lazily built flattened indexes, which the parts share; cleared on every type change. Written under the
+    /// exclusive lock, or under one part of it and flatIndexMutex_.
     mutable std::unordered_map<TypeId, std::shared_ptr<const detail::FlatMemberIndex>> flatIndex_;
+    mutable std::mutex flatIndexMutex_;
     std::unordered_map<TypeId, std::shared_ptr<const EnumMeta>> enums_;
     std::vector<IModuleLifecycleListener*> listeners_;
     std::vector<std::string> staticRegistrationFailures_;
