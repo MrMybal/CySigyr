@@ -19,8 +19,11 @@ CySigyr embeds **zero** scripting languages. Instead, `CySigyr::ScriptContract` 
 
 ### Threading and re-entrancy
 
-- `ScriptHost` never holds its locks while calling a runtime: `tick`, `invokeExport`, `loadScript` and the module notifications may call back into the host (`setLimits`, `addBreakpoint`, `runtimeNames`, `aggregatedStats`, …) and into `TypeRegistry` (including `unregisterModule`).
-- `setLimits`, `setDebugHook` and breakpoints are forwarded once to every registered runtime (also to runtimes registered later).
+- `ScriptHost` never holds the locks of its slots and settings while calling a runtime: `tick`, `invokeExport`, `loadScript` and the module notifications may call back into the host (`setLimits`, `addBreakpoint`, `runtimeNames`, `aggregatedStats`, …) and into `TypeRegistry` (including `unregisterModule`), while other threads configure the host. A runtime may therefore hold its own lock while it runs a script and take the same lock in `setLimits`, `setContextLimits` or `setDebugHook`.
+- Only `initialize`, `shutdown`, `registerRuntime` and `unregisterRuntime` are serialized, by a recursive lock held while a runtime initializes or shuts down: a script must not call them while another thread may be in one of them.
+- A runtime receives configuration calls from any thread from its registration on, `initialize` included.
+- `setLimits`, `setContextLimits`, `setDebugHook`, `setExceptionBreakMode` and breakpoints are forwarded to every registered runtime (also to runtimes registered later). When several threads change the same setting at once, a runtime may receive an older value again, then the current one: every runtime ends with the value the host keeps. Breakpoints are never given twice and arrive in order; a call made while another thread is delivering to the same runtime leaves its breakpoint to that thread.
+- A debug hook must stay alive until the `setDebugHook` call that replaces it has returned, and any other `setDebugHook` or `registerRuntime` running meanwhile in another thread.
 - `runtimeNames()` returns owning `std::string`s. Handles from before `shutdown()` stay invalid after a new `initialize()` (generations are preserved).
 - A cached `FieldMeta*` / `MethodMeta*` checks the instance type: passing an object of another type returns `InvalidArgument` instead of reinterpreting memory. For inherited members, go through `TypeRegistry` (which adjusts the view to the declaring base).
 3. Register the plugin on `ScriptHost`:

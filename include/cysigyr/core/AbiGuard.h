@@ -20,7 +20,7 @@
 
 #define CYSIGYR_ABI_CAT_IMPL(a, v, b, c, d) a##_A##v##_E##b##_S##c##_Z##d
 #define CYSIGYR_ABI_CAT(a, v, b, c, d) CYSIGYR_ABI_CAT_IMPL(a, v, b, c, d)
-/// Symbol name encoding the ABI epoch and the active flag combination, e.g. cysigyr_abi_cfg_A2_E1_S1_Z1: a
+/// Symbol name encoding the ABI epoch and the active flag combination, e.g. cysigyr_abi_cfg_A3_E1_S1_Z1: a
 /// consumer built against the headers of another CySigyr ABI epoch fails to link as well.
 #define CYSIGYR_ABI_CONFIG_SYMBOL                                                                  \
     CYSIGYR_ABI_CAT(cysigyr_abi_cfg, CYSIGYR_ABI_EPOCH, CYSIGYR_WITH_EDITOR_META,                  \

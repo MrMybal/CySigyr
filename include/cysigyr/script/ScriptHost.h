@@ -33,12 +33,19 @@ struct HostScriptHandle {
 
 /// Multi-runtime orchestrator bound to a TypeRegistry.
 ///
-/// Threading & re-entrancy: IScriptRuntime methods are always invoked WITHOUT holding the host's internal
-/// slot lock, so a script may call back into the host (tick -> setLimits, invokeExport -> loadScript, a C++
-/// method that triggers TypeRegistry::unregisterModule, ...) without deadlocking. Configuration operations
-/// (initialize, shutdown, register/unregisterRuntime, setLimits, setDebugHook, breakpoints) are serialized by a
-/// recursive mutex. Runtimes are kept alive by shared ownership while a call is in flight; a runtime must still
-/// tolerate shutdown() racing with tick()/invokeExport() issued from another thread.
+/// Threading & re-entrancy: IScriptRuntime methods are invoked WITHOUT holding the locks that guard the slots and
+/// the settings, so a script may call back into the host (tick -> setLimits, invokeExport -> loadScript, a C++
+/// method that triggers TypeRegistry::unregisterModule, ...) while other threads configure it, without
+/// deadlocking. A setting (limits, context limits, debug hook, exception mode) reached every runtime when its
+/// setter returns; when several threads change the same setting at once, a runtime may see an older value again for
+/// a moment, and every runtime ends with the value the host keeps.
+/// Breakpoints reach each runtime in order, from one thread at a time: a call made while another thread is
+/// delivering leaves its breakpoint to that thread.
+/// Only the lifecycle operations (initialize, shutdown, registerRuntime, unregisterRuntime) are serialized, by a
+/// recursive mutex of their own, held while a runtime initializes or shuts down: a script must not call them
+/// while another thread may be in one. Runtimes are kept alive by shared ownership while a call is in flight; a
+/// runtime must tolerate configuration calls from any thread from its registration on, and shutdown() racing with
+/// tick(), invokeExport() or a configuration call issued from another thread.
 class CYSIGYR_VISIBLE_CLASS ScriptHost final : public IModuleLifecycleListener {
 public:
     ScriptHost() = default;
@@ -98,6 +105,8 @@ public:
     [[nodiscard]] CYSIGYR_SCRIPT_API ScriptLimits contextLimits(ScriptContextId context) const;
     [[nodiscard]] CYSIGYR_SCRIPT_API bool hasContextLimits(ScriptContextId context) const;
 
+    /// The previous hook must outlive this call, and any other setDebugHook or registerRuntime running meanwhile in
+    /// another thread: such a call may hand it to a runtime once more before giving it the new one.
     CYSIGYR_SCRIPT_API void setDebugHook(IScriptDebugHook* hook) noexcept;
     CYSIGYR_SCRIPT_API void addBreakpoint(const ScriptBreakpoint& bp);
     CYSIGYR_SCRIPT_API void clearBreakpoints() noexcept;
@@ -116,6 +125,13 @@ public:
 private:
     using RuntimePtr = std::shared_ptr<IScriptRuntime>;
 
+    /// How far a runtime is in the host's breakpoint list. Guarded by configMutex_.
+    struct BreakpointDelivery {
+        u64 epoch = 0;           ///< breakpointsEpoch_ the runtime has (another value: it must clear first).
+        usize count = 0;         ///< Breakpoints of that epoch given to the runtime.
+        bool delivering = false; ///< A thread is giving it the rest.
+    };
+
     struct RuntimeSlot {
         RuntimePtr runtime;
         u32 generation = 1; ///< Never reset (slots are kept after shutdown) so stale handles stay invalid.
@@ -124,10 +140,16 @@ private:
         /// build so the layout never depends on tracing.
         const void* invokeTraceSite = nullptr;
         const void* tickTraceSite = nullptr;
+        std::shared_ptr<BreakpointDelivery> breakpoints;
     };
     struct RuntimeRef {
         RuntimePtr runtime;
         const void* traceSite = nullptr;
+    };
+    /// A runtime the settings go to: registered, or being registered.
+    struct ConfigTarget {
+        RuntimePtr runtime;
+        std::shared_ptr<BreakpointDelivery> breakpoints;
     };
 
     const RuntimeSlot* findSlotByNameLocked(std::string_view name) const noexcept;
@@ -137,26 +159,46 @@ private:
     RuntimeRef invokeTargetForHandle(HostScriptHandle handle) const noexcept;
     std::vector<RuntimePtr> snapshotRuntimes(bool initializedOnly) const;
     std::vector<RuntimeRef> snapshotTickTargets() const;
+    std::vector<ConfigTarget> snapshotConfigTargets() const;
     static void bumpGeneration(RuntimeSlot& slot) noexcept;
 
-    // Lock order: configMutex_ -> mutex_. Runtime methods are never called while holding mutex_.
-    mutable std::recursive_mutex configMutex_; ///< Serializes configuration ops; guards limits_/contextLimits_/debugHook_/breakpoints_.
-    mutable std::shared_mutex mutex_;          ///< Guards slots_ and registry_.
+    // Lock order: lifecycleMutex_ -> configMutex_ or mutex_ (never both of these). Only lifecycleMutex_ is ever
+    // held while a runtime is called, and only for IScriptRuntime::initialize / shutdown and the settings of a
+    // runtime being registered.
+    mutable std::recursive_mutex lifecycleMutex_; ///< Serializes initialize, shutdown and (un)registerRuntime.
+    mutable std::mutex configMutex_;              ///< Guards the settings below, for a few reads / writes only.
+    mutable std::shared_mutex mutex_;             ///< Guards slots_, registering_ and registry_.
     TypeRegistry* registry_ = nullptr;
     struct ContextLimits {
         ScriptContextId context = kDefaultScriptContext;
         ScriptLimits limits{};
+        u64 version = 0;
     };
 
     static cysokl::Status checkContext(const IScriptRuntime& runtime, const ScriptLoadRequest& request) noexcept;
-    void configureRuntime(IScriptRuntime& runtime) const;
 
+    // Each of these brings one runtime to the host's current value, whatever other threads do meanwhile: the value
+    // is read under configMutex_, sent without it, then read again until the one sent is the current one.
+    void configureRuntime(const ConfigTarget& target) const;
+    void syncLimits(IScriptRuntime& runtime) const noexcept;
+    void syncContextLimits(IScriptRuntime& runtime, ScriptContextId context) const;
+    void syncDebugHook(IScriptRuntime& runtime) const noexcept;
+    void syncExceptionBreakMode(IScriptRuntime& runtime) const;
+    void deliverBreakpoints(const ConfigTarget& target) const;
+
+    // A version is the value of settingVersion_ when the setting changed: never reused, never 0.
+    u64 settingVersion_ = 1;
     ScriptLimits limits_ = ScriptLimits::sandboxed(); ///< Default context.
+    u64 limitsVersion_ = 1;
     std::vector<ContextLimits> contextLimits_;        ///< Other contexts with limits of their own.
     IScriptDebugHook* debugHook_ = nullptr;
+    u64 debugHookVersion_ = 1;
     std::vector<ScriptBreakpoint> breakpoints_;
+    u64 breakpointsEpoch_ = 1;                        ///< Changes when the list is cleared.
     ScriptExceptionBreakMode exceptionBreakMode_ = ScriptExceptionBreakMode::Never;
+    u64 exceptionBreakModeVersion_ = 1;
     std::vector<RuntimeSlot> slots_;
+    std::vector<ConfigTarget> registering_; ///< Being configured and initialized by registerRuntime.
 };
 
 } // namespace cysigyr

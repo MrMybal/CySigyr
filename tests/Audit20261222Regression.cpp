@@ -8,9 +8,19 @@
 #include "cysigyr/CySigyr.h"
 #include "cysigyr/Macros.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace cysigyr;
 
@@ -121,4 +131,302 @@ CYSIGYR_TEST(B5_OtherRealsAreStillRefusedByUnsigned) {
     }
 }
 
-int main() { return cysigyr::test::runAll("CySigyr.Audit20261222Regression"); }
+// ---------------------------------------------------------------------------------------------------
+// B2: ScriptHost held its configuration lock while it called the runtimes
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// Set when threads of a deadlocked case are still running: main then leaves without waiting for them.
+bool gThreadsStuck = false;
+
+/// Like a real VM: one lock, held while a script runs and taken by every configuration call.
+class A22LockedRuntime final : public IScriptRuntime {
+public:
+    explicit A22LockedRuntime(std::string name = "a22-locked") : name_(std::move(name)) {}
+
+    std::recursive_mutex vm;
+    std::atomic<int> waitingForVm{0}; ///< Calls that asked for `vm` and do not have it yet.
+    std::function<void()> script;     ///< What invokeExport runs, `vm` held.
+
+    // What the host gave this runtime (guarded by vm).
+    ScriptLimits limits{};
+    std::vector<std::pair<ScriptContextId, ScriptLimits>> contexts;
+    IScriptDebugHook* hook = nullptr;
+    std::vector<std::string> breakpoints;
+    ScriptExceptionBreakMode exceptionMode = ScriptExceptionBreakMode::Never;
+
+    std::string_view runtimeName() const noexcept override { return name_; }
+    std::string_view fileExtension() const noexcept override { return ".a22"; }
+    ScriptRuntimeCapabilities capabilities() const noexcept override {
+        return ScriptRuntimeCapabilities::ExecutionContexts | ScriptRuntimeCapabilities::AsyncDebugging;
+    }
+    cysokl::Status initialize(TypeRegistry&) override { return cysokl::Status::success(); }
+    void shutdown() noexcept override { const Vm lock(*this); }
+    cysokl::Result<ScriptModuleHandle> loadScript(const ScriptLoadRequest&) override { return ScriptModuleHandle(1); }
+    cysokl::Status hotReloadScript(ScriptModuleHandle, const ScriptLoadRequest&) override {
+        return cysokl::Status::success();
+    }
+    cysokl::Status unloadScript(ScriptModuleHandle) override { return cysokl::Status::success(); }
+    void tick(f32) override {}
+    cysokl::Result<Variant> invokeExport(ScriptModuleHandle, std::string_view, cysokl::Span<const Variant>) override {
+        const Vm lock(*this);
+        if (script) {
+            script();
+        }
+        return Variant::makeVoid();
+    }
+    void setLimits(const ScriptLimits& l) noexcept override {
+        const Vm lock(*this);
+        limits = l;
+    }
+    void setContextLimits(ScriptContextId context, const ScriptLimits& l) override {
+        const Vm lock(*this);
+        clearLocked(context);
+        contexts.emplace_back(context, l);
+    }
+    void clearContextLimits(ScriptContextId context) noexcept override {
+        const Vm lock(*this);
+        clearLocked(context);
+    }
+    void setDebugHook(IScriptDebugHook* h) noexcept override {
+        const Vm lock(*this);
+        hook = h;
+    }
+    void addBreakpoint(const ScriptBreakpoint& bp) override {
+        const Vm lock(*this);
+        breakpoints.push_back(bp.virtualPath);
+    }
+    void clearBreakpoints() noexcept override {
+        const Vm lock(*this);
+        breakpoints.clear();
+    }
+    cysokl::Status setExceptionBreakMode(ScriptExceptionBreakMode mode) override {
+        const Vm lock(*this);
+        exceptionMode = mode;
+        return cysokl::Status::success();
+    }
+    void onModuleUnregistered(ModuleId) noexcept override {}
+    ScriptRuntimeStats stats() const noexcept override { return {}; }
+
+private:
+    struct Vm {
+        explicit Vm(A22LockedRuntime& r) : runtime(r) {
+            runtime.waitingForVm.fetch_add(1);
+            runtime.vm.lock();
+            runtime.waitingForVm.fetch_sub(1);
+        }
+        ~Vm() { runtime.vm.unlock(); }
+        CY_NON_COPYABLE_NON_MOVABLE(Vm);
+        A22LockedRuntime& runtime;
+    };
+
+    void clearLocked(ScriptContextId context) noexcept {
+        std::erase_if(contexts, [&](const auto& entry) { return entry.first == context; });
+    }
+
+    std::string name_;
+};
+
+struct A22Hook final : IScriptDebugHook {
+    ScriptDebugAction onBreakpoint(std::string_view, const ScriptStackFrame&,
+                                   cysokl::Span<const ScriptStackFrame>) noexcept override {
+        return ScriptDebugAction::Continue;
+    }
+};
+
+[[nodiscard]] ScriptLimits a22Limits(u64 instructions) {
+    ScriptLimits limits{};
+    limits.maxInstructions = instructions;
+    return limits;
+}
+
+[[nodiscard]] ScriptBreakpoint a22Breakpoint(std::string path) {
+    ScriptBreakpoint bp{};
+    bp.virtualPath = std::move(path);
+    return bp;
+}
+
+struct A22HostFixture {
+    TypeRegistry registry;
+    ScriptHost host;
+    A22LockedRuntime* runtime = nullptr;
+    HostScriptHandle script;
+
+    A22HostFixture() {
+        CYSIGYR_CHECK(host.initialize(registry).ok());
+        auto owned = std::make_unique<A22LockedRuntime>();
+        runtime = owned.get();
+        CYSIGYR_CHECK(host.registerRuntime(std::move(owned)).ok());
+        ScriptLoadRequest request;
+        request.virtualPath = "x.a22";
+        script = host.loadScriptAuto(request).value();
+    }
+};
+
+using HostCall = std::function<void(ScriptHost&)>;
+
+/// A script (thread A) calls `fromScript` on the host while thread B is inside `fromOutside`, waiting for the VM
+/// the script holds. True when both calls returned.
+[[nodiscard]] bool crossingCallsReturn(const HostCall& fromScript, const HostCall& fromOutside) {
+    struct State {
+        A22HostFixture fixture;
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool scriptRuns = false;
+        int returned = 0;
+    };
+    auto state = std::make_shared<State>();
+    const auto finished = [state] {
+        const std::lock_guard lock(state->mutex);
+        ++state->returned;
+        state->cv.notify_all();
+    };
+    A22LockedRuntime* const runtime = state->fixture.runtime; // alive until its last call returned
+    runtime->script = [state, runtime, fromScript] {
+        {
+            const std::lock_guard lock(state->mutex);
+            state->scriptRuns = true;
+            state->cv.notify_all();
+        }
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (runtime->waitingForVm.load() == 0 && std::chrono::steady_clock::now() < limit) {
+            std::this_thread::yield();
+        }
+        CYSIGYR_CHECK(runtime->waitingForVm.load() != 0);
+        fromScript(state->fixture.host);
+    };
+    std::thread a([state, finished] {
+        state->fixture.host.invokeExport(state->fixture.script, "run").status().ignore();
+        finished();
+    });
+    std::thread b([state, finished, fromOutside] {
+        {
+            std::unique_lock lock(state->mutex);
+            state->cv.wait(lock, [&] { return state->scriptRuns; });
+        }
+        fromOutside(state->fixture.host);
+        finished();
+    });
+    bool bothReturned = false;
+    {
+        std::unique_lock lock(state->mutex);
+        bothReturned = state->cv.wait_for(lock, std::chrono::seconds(5), [&] { return state->returned == 2; });
+    }
+    if (bothReturned) {
+        a.join();
+        b.join();
+        runtime->script = nullptr; // breaks the state -> runtime -> script -> state cycle
+    } else {
+        gThreadsStuck = true;
+        a.detach();
+        b.detach();
+    }
+    return bothReturned;
+}
+
+} // namespace
+
+CYSIGYR_TEST(B2_ScriptAndHostConfigureTogether) {
+    static A22Hook hook;
+    const struct {
+        const char* name;
+        HostCall call;
+    } settings[] = {
+        {"setLimits", [](ScriptHost& h) { h.setLimits(a22Limits(7)); }},
+        {"setContextLimits", [](ScriptHost& h) { h.setContextLimits(3, a22Limits(8)); }},
+        {"clearContextLimits",
+         [](ScriptHost& h) {
+             h.setContextLimits(4, a22Limits(9));
+             h.clearContextLimits(4);
+             h.clearContextLimits(kDefaultScriptContext);
+         }},
+        {"setDebugHook", [](ScriptHost& h) { h.setDebugHook(&hook); }},
+        {"addBreakpoint", [](ScriptHost& h) { h.addBreakpoint(a22Breakpoint("b.a22")); }},
+        {"clearBreakpoints", [](ScriptHost& h) { h.clearBreakpoints(); }},
+        {"setExceptionBreakMode", [](ScriptHost& h) { h.setExceptionBreakMode(ScriptExceptionBreakMode::All); }},
+        {"unregisterRuntime", [](ScriptHost& h) { h.unregisterRuntime("a22-locked").ignore(); }},
+    };
+    for (const auto& outside : settings) {
+        const bool returned = crossingCallsReturn([](ScriptHost& h) { h.setLimits(a22Limits(5)); }, outside.call);
+        if (!returned) {
+            std::fprintf(stderr, "  deadlock: setLimits from a script, %s from another thread\n", outside.name);
+        }
+        CYSIGYR_CHECK(returned);
+        if (!returned) {
+            return; // one is enough: each stuck case waits five seconds
+        }
+    }
+    for (const auto& inside : settings) {
+        if (std::string_view(inside.name) == "unregisterRuntime") {
+            continue; // a runtime cannot be shut down from its own script
+        }
+        CYSIGYR_CHECK(crossingCallsReturn(inside.call, [](ScriptHost& h) { h.setLimits(a22Limits(6)); }));
+    }
+    // Reading a setting must not wait either.
+    CYSIGYR_CHECK(crossingCallsReturn([](ScriptHost& h) { static_cast<void>(h.contextLimits(3)); },
+                                      [](ScriptHost& h) { h.setLimits(a22Limits(6)); }));
+}
+
+CYSIGYR_TEST(B2_EveryRuntimeEndsWithTheHostsSettings) {
+    static A22Hook hooks[4];
+    for (int round = 0; round < 60; ++round) {
+        A22HostFixture f;
+        constexpr int kThreads = 4;
+        std::atomic<bool> go{false};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&, t] {
+                while (!go.load(std::memory_order_acquire)) {
+                }
+                for (int i = 0; i < 8; ++i) {
+                    const auto n = static_cast<u64>(t * 100 + i + 1);
+                    f.host.setLimits(a22Limits(n));
+                    f.host.setContextLimits(5, a22Limits(n));
+                    if (i % 3 == t % 3) {
+                        f.host.clearContextLimits(5);
+                    }
+                    f.host.setDebugHook(&hooks[t]);
+                    f.host.addBreakpoint(a22Breakpoint(std::to_string(n)));
+                    if (i == 4) {
+                        f.host.clearBreakpoints();
+                    }
+                    f.host.setExceptionBreakMode(i % 2 == 0 ? ScriptExceptionBreakMode::All
+                                                            : ScriptExceptionBreakMode::Uncaught);
+                }
+            });
+        }
+        go.store(true, std::memory_order_release);
+        // Registered while the settings change: it must miss none of them.
+        auto late = std::make_unique<A22LockedRuntime>("a22-late");
+        A22LockedRuntime* const second = late.get();
+        CYSIGYR_CHECK(f.host.registerRuntime(std::move(late)).ok());
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+        // A runtime registered now is given exactly what the host keeps.
+        auto fresh = std::make_unique<A22LockedRuntime>("a22-reference");
+        const A22LockedRuntime* const reference = fresh.get();
+        CYSIGYR_REQUIRE(f.host.registerRuntime(std::move(fresh)).ok());
+        for (const A22LockedRuntime* runtime : {f.runtime, second}) {
+            CYSIGYR_CHECK(runtime->limits.maxInstructions == reference->limits.maxInstructions);
+            CYSIGYR_REQUIRE(runtime->contexts.size() == reference->contexts.size());
+            CYSIGYR_CHECK(runtime->contexts.empty() || runtime->contexts.front().second.maxInstructions ==
+                                                           reference->contexts.front().second.maxInstructions);
+            CYSIGYR_CHECK(runtime->hook == reference->hook && reference->hook != nullptr);
+            CYSIGYR_CHECK(runtime->breakpoints == reference->breakpoints); // same ones, once each, in order
+            CYSIGYR_CHECK(runtime->exceptionMode == reference->exceptionMode);
+        }
+        CYSIGYR_CHECK(f.host.contextLimits(kDefaultScriptContext).maxInstructions ==
+                      reference->limits.maxInstructions);
+    }
+}
+
+int main() {
+    const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
+    if (gThreadsStuck) {
+        std::fflush(nullptr);
+        std::_Exit(1);
+    }
+    return code;
+}

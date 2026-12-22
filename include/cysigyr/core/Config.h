@@ -29,8 +29,8 @@
 
 /// Layout epoch of the metadata structures and of the script contract vtables. Bumped when they change in a way
 /// that silently breaks binaries built against older headers (2: CySigyr 0.2, script attributes, callables,
-/// container ops, execution contexts, asynchronous debugging).
-#define CYSIGYR_ABI_EPOCH 2
+/// container ops, execution contexts, asynchronous debugging; 3: CySigyr 0.3, ScriptHost and TypeRegistry locks).
+#define CYSIGYR_ABI_EPOCH 3
 
 // ABI guard (see AbiGuard.h): every object file that includes a CySigyr header records the flag values and the
 // ABI epoch, so linking objects built with different values fails with LNK2038 naming the flag.

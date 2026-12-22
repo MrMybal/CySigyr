@@ -173,7 +173,7 @@ Optional integrations remain `OFF` by default until explicitly enabled by `Cyngi
 | Thread-safe | Requires external synchronization |
 | --- | --- |
 | `TypeRegistry` lookups, `registerType/Enum`, `unregisterModule` (`std::shared_mutex`; metadata held by `shared_ptr`, dispatch keeps it alive for the call) | Mutating the same reflected C++ object instance concurrently via `setField` / `invoke` |
-| `ScriptHost` runtime registration, script routing, `onModuleUnregistered` (runtimes are called **outside** the host locks, so they may call back into the host) | `Signal<Args...>` `connect` / `disconnect` concurrent with `emit` on the same signal instance from **another thread** (re-entrant connect/disconnect from a callback on the emitting thread is safe) |
+| `ScriptHost` runtime registration, settings, script routing, `onModuleUnregistered` (runtimes are called **outside** the locks of the slots and settings, so a script may call back into the host while other threads configure it) | `Signal<Args...>` `connect` / `disconnect` concurrent with `emit` on the same signal instance from **another thread** (re-entrant connect/disconnect from a callback on the emitting thread is safe) |
 | `SchemaExporter::exportJson` / `captureSnapshot` (works on shared snapshots of the registry) | Raw `const TypeMeta*` from `findType()` used while another thread unregisters its module |
 | `ScriptCallable` copies, calls and `invalidate()` from any thread (atomic reference count and validity flag; a call already past the validity check may still run) | A runtime's `ScriptCallableOps::call` racing with its own teardown (the runtime checks its liveness under its own lock) |
 | `ScriptDebugGate` (`park`, `resume`, `runOnStoppedThread`, `requestPause`, `close`) | |

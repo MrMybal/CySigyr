@@ -33,7 +33,7 @@ The `CYSIGYR_WITH_*` switches change the layout of `TypeMeta`, `FieldMeta`, … 
 - MSVC / clang-cl: `Config.h` emits `#pragma detect_mismatch` for the three switches → `LNK2038: mismatch detected for 'CYSIGYR_WITH_EDITOR_META'`.
 - Other toolchains: `AbiGuard.h` makes each consumer object reference `cysigyr_abi_cfg_A<epoch>_E<e>_S<s>_Z<z>`, which Core defines only for its own combination → undefined reference.
 
-`CYSIGYR_ABI_EPOCH` (`Config.h`) is part of the same guard: 0.2 is epoch 2 (new virtuals in `IScriptRuntime` and `IScriptDebugHook`, new members in the metadata and script structs). An object compiled against 0.1 headers and linked with a 0.2 Core fails to link (`LNK2038 ... 'CYSIGYR_ABI_EPOCH'` with MSVC / clang-cl, undefined `cysigyr_abi_cfg_A2_...` elsewhere): rebuild binary plugins.
+`CYSIGYR_ABI_EPOCH` (`Config.h`) is part of the same guard: 0.2 is epoch 2 (new virtuals in `IScriptRuntime` and `IScriptDebugHook`, new members in the metadata and script structs), 0.3 is epoch 3 (new private members in `ScriptHost` and `TypeRegistry`). An object compiled against the headers of another epoch than the Core it links fails to link (`LNK2038 ... 'CYSIGYR_ABI_EPOCH'` with MSVC / clang-cl, undefined `cysigyr_abi_cfg_A3_...` elsewhere): rebuild binary plugins.
 
 Configurations built with `CYSIGYR_ENABLED=0` carry no guard (no Core is linked).
 
