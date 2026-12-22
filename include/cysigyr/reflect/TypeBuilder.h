@@ -957,6 +957,8 @@ public:
             return (obj->*SignalMemberPtr).disconnectModule(modId);
         };
         sm.emitFn = [](AnyView instance, cysokl::Span<const Variant> args) noexcept -> cysokl::Status {
+            // Once for every listener: each converts the arguments itself, and has nobody to tell of a failure.
+            CY_TRY(detail::checkArgs<typename Traits::ArgsTuple>(args));
             const auto* obj = static_cast<const T*>(instance.rawPtr());
             (obj->*SignalMemberPtr).emitDynamic(args);
             return cysokl::Status::success();

@@ -183,6 +183,7 @@ public:
     /// Emits using dynamic Variants (used by scripts / C ABI / SignalMeta). Zero heap allocation, no snapshot:
     /// slots are never removed while emitting (deferred), so iterating by index over the initial count is safe
     /// even if callbacks connect new listeners (which may reallocate the slot storage).
+    /// The arguments are not checked: a typed listener they do not convert for is skipped. SignalMeta::emit checks.
     void emitDynamic(cysokl::Span<const Variant> args) const noexcept {
         const usize count = slots_.size();
         if (count == 0) {
@@ -313,6 +314,8 @@ struct SignalMeta {
         return disconnectFn(instance, connectionId);
     }
 
+    /// Emits to every listener, or to none: fails when the number of arguments is not the signal's, or when one does
+    /// not convert to its parameter's type (InvalidArgument, OutOfRange), whether or not there are listeners.
     [[nodiscard]] cysokl::Status emit(AnyView instance, cysokl::Span<const Variant> args = {}) const noexcept {
         if (emitFn == nullptr) {
             return cysokl::Status(cysokl::ErrorCode::NotSupported, "Signal has no emit thunk");

@@ -8,6 +8,7 @@
 #include "cysigyr/CySigyr.h"
 #include "cysigyr/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -888,6 +890,103 @@ CYSIGYR_TEST(B6_ValuesInRangeStillPass) {
     // Above the largest i64: refused before, although the enum has it.
     CYSIGYR_CHECK(isEnum<A22U64>(Variant(u64{0x8000'0000'0000'0005ull}), A22U64::Huge));
     CYSIGYR_CHECK(isEnum<A22U64>(Variant::fromValue(A22U64::Huge), A22U64::Huge));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// B7: a signal emitted with arguments of the wrong types reached nobody, and the call succeeded
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct A22Payload { // too large for a Variant: boxed
+    f64 values[6] = {1, 2, 3, 4, 5, 6};
+    static inline int copies = 0;
+    A22Payload() = default;
+    A22Payload(const A22Payload& other) noexcept {
+        std::copy(std::begin(other.values), std::end(other.values), std::begin(values));
+        ++copies;
+    }
+    A22Payload& operator=(const A22Payload&) = default;
+};
+
+struct A22Emitter {
+    Signal<i32> onNumber;
+    Signal<std::string, u8> onText;
+    Signal<A22Payload> onPayload;
+    Signal<> onNothing;
+};
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Payload, "a22.Payload");
+CYSIGYR_DECLARE_TYPE_NAME(A22Emitter, "a22.Emitter");
+
+namespace {
+
+void describeEmitter(TypeBuilder<A22Emitter>& type) {
+    type.signal<&A22Emitter::onNumber>("onNumber", {"value"});
+    type.signal<&A22Emitter::onText>("onText", {"text", "level"});
+    type.signal<&A22Emitter::onPayload>("onPayload", {"payload"});
+    type.signal<&A22Emitter::onNothing>("onNothing");
+}
+
+} // namespace
+
+CYSIGYR_TEST(B7_EmittingWithArgumentsThatDoNotConvertFails) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Emitter>(registry, "a22.Emitter", &describeEmitter).ok());
+    A22Emitter object;
+    const AnyView view = AnyView::from(object);
+    using cysokl::ErrorCode;
+
+    const Variant text[] = {Variant("not a number")};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onNumber", text).code() == ErrorCode::InvalidArgument); // no listener yet
+    int typed = 0;
+    int raw = 0;
+    object.onNumber.connect([&](i32) { ++typed; });
+    object.onNumber.connectRaw([](void* count, cysokl::Span<const Variant>) noexcept { ++*static_cast<int*>(count); },
+                               &raw);
+    CYSIGYR_CHECK(registry.emitSignal(view, "onNumber", text).code() == ErrorCode::InvalidArgument);
+    const Variant tooLarge[] = {Variant(i64{1} << 40)};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onNumber", tooLarge).code() == ErrorCode::OutOfRange);
+    CYSIGYR_CHECK(typed == 0 && raw == 0); // nobody, not only the typed listeners
+
+    // The second argument counts too.
+    const Variant badLevel[] = {Variant("text"), Variant(i32{300})};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onText", badLevel).code() == ErrorCode::OutOfRange);
+    const Variant badText[] = {Variant(i32{1}), Variant(i32{3})};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onText", badText).code() == ErrorCode::InvalidArgument);
+    const Variant notPayload[] = {Variant::fromPtr(&object)};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onPayload", notPayload).code() == ErrorCode::InvalidArgument);
+}
+
+CYSIGYR_TEST(B7_ArgumentsThatConvertStillReachTheListeners) {
+    TypeRegistry registry;
+    CYSIGYR_REQUIRE(reflectInto<A22Emitter>(registry, "a22.Emitter", &describeEmitter).ok());
+    A22Emitter object;
+    const AnyView view = AnyView::from(object);
+    i32 number = 0;
+    std::string text;
+    f64 last = 0.0;
+    int nothing = 0;
+    object.onNumber.connect([&](i32 v) { number = v; });
+    object.onText.connect([&](const std::string& t, u8 level) { text = t + std::to_string(level); });
+    object.onNothing.connect([&]() { ++nothing; });
+
+    const Variant real[] = {Variant(7.0)};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onNumber", real).ok() && number == 7);
+    const Variant level[] = {Variant("level "), Variant(3.0)};
+    CYSIGYR_CHECK(registry.emitSignal(view, "onText", level).ok() && text == "level 3");
+    CYSIGYR_CHECK(registry.emitSignal(view, "onNothing").ok() && nothing == 1);
+
+    // The check copies nothing: only the listener's own conversion does.
+    const A22Payload payload;
+    const Variant boxed[] = {Variant::fromConstPtr(&payload)};
+    A22Payload::copies = 0;
+    CYSIGYR_CHECK(registry.emitSignal(view, "onPayload", boxed).ok());
+    CYSIGYR_CHECK(A22Payload::copies == 0);
+    object.onPayload.connect([&](const A22Payload& p) { last = p.values[5]; });
+    CYSIGYR_CHECK(registry.emitSignal(view, "onPayload", boxed).ok() && last == 6.0);
 }
 
 int main() {

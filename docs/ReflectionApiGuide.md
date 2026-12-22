@@ -59,6 +59,7 @@ Register bases with `type.base<BaseClass>()` (supports single and multiple inher
 - `registry.isDerivedFrom(derivedId, baseId)`
 - `registry.castToBase(anyView, baseId)` / `registry.castToBase(anyMutView, baseId)`
 - `registry.getField`, `setField`, `invoke`, `invokeConst`, `connectSignal`, `emitSignal` automatically traverse base classes and adjust `this`.
+- `registry.emitSignal` (and `SignalMeta::emit`) reaches every listener or none: it fails when an argument does not convert to its parameter's type, whether or not there are listeners.
 
 ## Hot-Reload with `ModuleRegistrationScope`
 

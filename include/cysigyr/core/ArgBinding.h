@@ -110,6 +110,33 @@ private:
     std::tuple<BoundArg<Params>...> bound_;
 };
 
+/// What Variant::extract would answer for a parameter of type P, without copying a string or a boxed object.
+template <typename P>
+[[nodiscard]] cysokl::Status checkArg(const Variant& v) noexcept {
+    using Bare = std::remove_cvref_t<P>;
+    if constexpr (std::is_same_v<Bare, std::string> || std::is_same_v<Bare, cysokl::String> ||
+                  std::is_same_v<Bare, std::string_view>) {
+        if (v.asStringView().has_value()) {
+            return cysokl::Status::success();
+        }
+    } else if constexpr (kVariantBoxesOnHeap<Bare> && HasCanonicalTypeName<Bare>) {
+        if (v.template tryView<Bare>() != nullptr) {
+            return cysokl::Status::success();
+        }
+    }
+    return v.template extract<Bare>().status();
+}
+
+/// checkArg for each parameter of a std::tuple<Params...>, stopping at the first failure. `args` has one per parameter.
+template <typename ParamsTuple>
+[[nodiscard]] cysokl::Status checkArgs([[maybe_unused]] cysokl::Span<const Variant> args) noexcept {
+    return [&]<usize... I>(std::index_sequence<I...>) noexcept {
+        cysokl::Status status = cysokl::Status::success();
+        ((status.ok() ? (void)(status = checkArg<std::tuple_element_t<I, ParamsTuple>>(args[I])) : (void)0), ...);
+        return status;
+    }(std::make_index_sequence<std::tuple_size_v<ParamsTuple>>{});
+}
+
 /// Argument -> Variant for a call from C++ into a callable. Valid for the duration of the call only: strings
 /// become string views, boxed types become ConstTypedPtr views (TypedPtr for `T&`): no copy, no allocation.
 /// Variant::extract<T>() copies from such a view, and BoundArg binds a `const T&` to it directly.
