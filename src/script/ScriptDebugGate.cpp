@@ -3,6 +3,8 @@
 
 #include "cysigyr/script/ScriptDebugGate.h"
 
+#include "cysokl/diag/Assert.h"
+
 #include "../core/Trace.h"
 
 #include <algorithm>
@@ -181,6 +183,12 @@ std::vector<ScriptThreadId> ScriptDebugGate::stoppedThreads() const {
 
 void ScriptDebugGate::close() {
     std::unique_lock lock(mutex_);
+    const auto self = std::this_thread::get_id();
+    if (std::any_of(parked_.begin(), parked_.end(), [&](const Parked* p) { return p->osThread == self; })) {
+        lock.unlock(); // the crash handler may use the gate
+        CY_PANIC("ScriptDebugGate::close() called from a script thread the gate holds: it would wait for itself. "
+                 "There, call resume(kAllScriptThreads, ScriptDebugAction::Abort); close() from another thread.");
+    }
     closed_ = true;
     for (Parked* p : parked_) {
         if (!p->resumed) {

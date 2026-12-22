@@ -82,8 +82,11 @@ typedef enum cysigyr_variant_kind_t {
     CYSIGYR_VARIANT_UUID = 16,
     /* 0.2: `value.callable`. See "Callables" below for the ownership rules. */
     CYSIGYR_VARIANT_CALLABLE = 17
-    /* Values with no C representation (inline PODs, heap objects) are reported as CYSIGYR_VARIANT_VOID
-     * with `type_id` set to their real TypeId. */
+    /* Objects with no kind here (a struct, a container, ...):
+     *  - as an argument (signal callback, callable): CYSIGYR_VARIANT_CONST_PTR to the object, `type_id` its TypeId,
+     *    valid for the duration of the call;
+     *  - as a result (get_field, invoke, callable_call, invoke_export): CYSIGYR_ERR_NOT_SUPPORTED, `*out_result` VOID
+     *    with `type_id` set to the TypeId of the object. The method has run: pass NULL when its result is not wanted. */
 } cysigyr_variant_kind_t;
 
 typedef struct cysigyr_vec3f_t {

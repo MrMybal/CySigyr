@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -1060,7 +1061,136 @@ CYSIGYR_TEST(B8_FieldIdsSharedWithABaseAreReported) {
     CYSIGYR_CHECK(registry.getField(AnyView::from(object), "left").value().tryGet<i32>() == 1);
 }
 
-int main() {
+// ---------------------------------------------------------------------------------------------------
+// B9: what EnumMeta::formatValue writes, fromString did not read back
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+enum class A22Flags8 : u8 { None = 0, A = 1, B = 2 };
+enum class A22Flags32 : i32 { None = 0, A = 1, Top = std::numeric_limits<i32>::min() };
+enum class A22Flags64 : u64 { None = 0, A = 1, Top = 0x8000'0000'0000'0000ull };
+enum class A22Plain : i16 { Zero = 0, One = 1 };
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(A22Flags8, "a22.Flags8");
+CYSIGYR_DECLARE_TYPE_NAME(A22Flags32, "a22.Flags32");
+CYSIGYR_DECLARE_TYPE_NAME(A22Flags64, "a22.Flags64");
+CYSIGYR_DECLARE_TYPE_NAME(A22Plain, "a22.Plain");
+
+CYSIGYR_TEST(B9_EnumTextWithNumbersIsReadBack) {
+    EnumBuilder<A22Flags8> builder8("a22.Flags8");
+    builder8.value("None", A22Flags8::None).value("A", A22Flags8::A).value("B", A22Flags8::B).bitflags();
+    const EnumMeta flags8 = std::move(builder8).build();
+    EnumBuilder<A22Flags32> builder32("a22.Flags32");
+    builder32.value("A", A22Flags32::A).value("Top", A22Flags32::Top).bitflags();
+    const EnumMeta flags32 = std::move(builder32).build();
+    EnumBuilder<A22Flags64> builder64("a22.Flags64");
+    builder64.value("A", A22Flags64::A).value("Top", A22Flags64::Top).bitflags();
+    const EnumMeta flags64 = std::move(builder64).build();
+    EnumBuilder<A22Plain> builderPlain("a22.Plain");
+    builderPlain.value("Zero", A22Plain::Zero).value("One", A22Plain::One);
+    const EnumMeta plain = std::move(builderPlain).build();
+
+    CYSIGYR_CHECK(flags8.formatValue(9) == "A | 8" && flags8.fromString("A | 8") == 9);
+    const auto comesBack = [](const EnumMeta& meta, i64 value) {
+        const std::string text = meta.formatValue(value);
+        if (meta.fromString(text) == value) {
+            return true;
+        }
+        std::fprintf(stderr, "  %s: \"%s\" is not read back\n", meta.canonicalName.c_str(), text.c_str());
+        return false;
+    };
+    for (i64 value = 0; value < 256; ++value) {
+        CYSIGYR_CHECK(comesBack(flags8, value));
+    }
+    for (const i64 value : {i64{0}, i64{1}, i64{6}, i64{-1}, i64{std::numeric_limits<i32>::min()},
+                            i64{std::numeric_limits<i32>::max()}, i64{std::numeric_limits<i32>::min()} + 9}) {
+        CYSIGYR_CHECK(comesBack(flags32, value));
+        CYSIGYR_CHECK(comesBack(flags64, value));
+    }
+    CYSIGYR_CHECK(comesBack(flags64, std::numeric_limits<i64>::min() + 9));
+    // Without flags, a number stands for an enumerator, or for nothing: a file cannot bring in an undeclared value.
+    CYSIGYR_CHECK(comesBack(plain, 0) && comesBack(plain, 1));
+    CYSIGYR_CHECK(plain.fromString("1") == 1 && plain.fromString(" 0 ") == 0);
+    CYSIGYR_CHECK(!plain.fromString("7").has_value() && !plain.fromString("-1").has_value());
+
+    // A number is held to the size of the enum, as B6 does for a Variant.
+    for (const char* text : {"256", "-1", "A | 256", "18446744073709551616", "99999999999999999999999"}) {
+        CYSIGYR_CHECK(!flags8.fromString(text).has_value());
+    }
+    CYSIGYR_CHECK(!flags32.fromString("2147483648").has_value() && !flags32.fromString("-2147483649").has_value());
+    CYSIGYR_CHECK(!flags64.fromString("18446744073709551616").has_value());
+    // Still no reading of anything else.
+    for (const char* text : {"", " ", "A |", "| 1", "8x", "0x8", "1.5", "+1", "- 1", "C", "A | C"}) {
+        CYSIGYR_CHECK(!flags8.fromString(text).has_value());
+    }
+    CYSIGYR_CHECK(!plain.fromString("One | 1").has_value()); // not flags
+}
+
+// ---------------------------------------------------------------------------------------------------
+// B9: ScriptDebugGate::close from the thread it holds waited for itself
+// ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// Run in a process of its own (main): the panic ends it. Its message is what the test looks for (CMakeLists.txt).
+/// An assert handler would not see it in a DLL build, where the script DLL may hold its own copy of CySokl.
+int closeGateFromAParkedThread(bool fromInspectionTask) {
+    std::signal(SIGABRT, [](int) { std::_Exit(0); }); // a crash is a failure for ctest, whatever was printed
+    ScriptDebugGate gate;
+    std::thread debugger;
+    if (fromInspectionTask) {
+        debugger = std::thread([&] {
+            while (!gate.isStopped(1)) {
+                std::this_thread::yield();
+            }
+            (void)gate.runOnStoppedThread(1, [&] { gate.close(); });
+        });
+    }
+    (void)gate.park(1, [&] {
+        if (!fromInspectionTask) {
+            gate.close();
+        }
+    });
+    if (debugger.joinable()) {
+        debugger.join();
+    }
+    return 0;
+}
+
+} // namespace
+
+// What the panic says to do instead.
+CYSIGYR_TEST(B9_AParkedThreadCanAbortEveryThread) {
+    ScriptDebugGate gate;
+    const auto waitUntilStopped = [&](usize count) {
+        while (gate.stoppedCount() != count) {
+            std::this_thread::yield();
+        }
+    };
+    ScriptDebugAction first = ScriptDebugAction::Continue;
+    ScriptDebugAction second = ScriptDebugAction::Continue;
+    std::thread one([&] { first = gate.park(1); });
+    std::thread two([&] { second = gate.park(2); });
+    waitUntilStopped(2);
+    bool resumed = false;
+    CYSIGYR_CHECK(gate.runOnStoppedThread(1, [&] {
+                          resumed = gate.resume(kAllScriptThreads, ScriptDebugAction::Abort).ok();
+                      }).ok());
+    CYSIGYR_CHECK(resumed);
+    gate.close(); // from here: waits for both
+    CYSIGYR_CHECK(gate.isClosed() && gate.stoppedCount() == 0);
+    one.join();
+    two.join();
+    CYSIGYR_CHECK(first == ScriptDebugAction::Abort && second == ScriptDebugAction::Abort);
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        return closeGateFromAParkedThread(std::string_view(argv[1]) == "--close-gate-from-task");
+    }
     const int code = cysigyr::test::runAll("CySigyr.Audit20261222Regression");
     if (gThreadsStuck) {
         std::fflush(nullptr);

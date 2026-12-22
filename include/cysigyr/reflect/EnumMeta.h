@@ -51,7 +51,9 @@ struct EnumMeta {
     /// Formats either a single value or a pipe-separated bitflag combination ("A | B").
     [[nodiscard]] CYSIGYR_API std::string formatValue(i64 value) const;
 
-    /// Parses either a single enumerator name or a pipe-separated bitflag string ("A | B").
+    /// Parses an enumerator's name or its decimal number. For bitflags, several of either separated by pipes, and
+    /// numbers may carry bits without a name, since formatValue writes them ("A | 8"), within the underlying type.
+    /// Otherwise a number that no enumerator has is not a value of the enum: std::nullopt, as for any other text.
     [[nodiscard]] CYSIGYR_API std::optional<i64> fromString(std::string_view text) const noexcept;
 
     [[nodiscard]] CYSIGYR_API bool isValidValue(i64 value) const noexcept;

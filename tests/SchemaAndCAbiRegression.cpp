@@ -232,6 +232,9 @@ public:
         if (name == "budget") {
             return Variant(limits.maxInstructions);
         }
+        if (name == "struct") {
+            return Variant::fromValue(SchemaTypeA{});
+        }
         if (name == "callback") {
             // Hands a callable back to C; the argument is added to its input.
             const i64 bias = args.size() > 0 ? args[0].extract<i64>().valueOr(0) : 0;
@@ -297,6 +300,9 @@ CYSIGYR_TEST(CAbiScriptHostFromCpp) {
     cysigyr_variant_t result{};
     CYSIGYR_REQUIRE(cysigyr_script_host_invoke_export(c, handle, "budget", nullptr, 0, &result) == CYSIGYR_OK);
     CYSIGYR_CHECK(result.kind == CYSIGYR_VARIANT_U64 && result.value.u64 == 1234);
+    CYSIGYR_CHECK(cysigyr_script_host_invoke_export(c, handle, "struct", nullptr, 0, &result) ==
+                  CYSIGYR_ERR_NOT_SUPPORTED);
+    CYSIGYR_CHECK(result.kind == CYSIGYR_VARIANT_VOID && result.type_id == cysigyr_type_id_from_name("schema.Alpha"));
 
     // A callable result is owned by the caller.
     cysigyr_variant_t bias{};
@@ -322,6 +328,113 @@ CYSIGYR_TEST(CAbiScriptHostFromCpp) {
     CYSIGYR_CHECK(runtime->ticked == 0.5f);
     CYSIGYR_CHECK(cysigyr_script_host_unload(c, handle) == CYSIGYR_OK);
     host.shutdown();
+}
+
+// Audit of 2026-12-22, B9: a value C has no kind for was given as VOID, with a success code.
+namespace {
+
+struct CabiSmall { // fits in a Variant
+    i32 a = 1;
+    i32 b = 2;
+};
+struct CabiLarge { // boxed on the heap
+    f64 values[5] = {1, 2, 3, 4, 5};
+};
+
+struct CabiStructs {
+    CabiSmall small;
+    CabiLarge large;
+    Signal<CabiSmall, CabiLarge> onBoth;
+
+    CabiLarge makeLarge() const { return large; }
+    static CabiSmall makeSmall() { return CabiSmall{}; }
+};
+
+/// What a C callee received, read while it runs.
+struct CabiSeen {
+    int calls = 0;
+    i64 sum = 0;
+
+    void read(const cysigyr_variant_t& arg) {
+        if (arg.kind != CYSIGYR_VARIANT_CONST_PTR || arg.value.const_ptr == nullptr) {
+            return;
+        }
+        if (arg.type_id == TypeId::fromName("cabi.Small").value()) {
+            sum += static_cast<const CabiSmall*>(arg.value.const_ptr)->b;
+        } else if (arg.type_id == TypeId::fromName("cabi.Large").value()) {
+            sum += static_cast<i64>(static_cast<const CabiLarge*>(arg.value.const_ptr)->values[4]);
+        }
+    }
+};
+
+} // namespace
+
+CYSIGYR_DECLARE_TYPE_NAME(CabiSmall, "cabi.Small");
+CYSIGYR_DECLARE_TYPE_NAME(CabiLarge, "cabi.Large");
+CYSIGYR_DECLARE_TYPE_NAME(CabiStructs, "cabi.Structs");
+
+CYSIGYR_TEST(CAbiValuesWithoutACKind) {
+    TypeRegistry registry;
+    TypeBuilder<CabiStructs> type("cabi.Structs");
+    type.field<&CabiStructs::small>("small");
+    type.field<&CabiStructs::large>("large");
+    type.method<&CabiStructs::makeLarge>("makeLarge");
+    type.method<&CabiStructs::makeSmall>("makeSmall");
+    type.signal<&CabiStructs::onBoth>("onBoth", {"small", "large"});
+    CYSIGYR_REQUIRE(registry.registerType(std::move(type).build()).ok());
+    const auto* reg = reinterpret_cast<const cysigyr_registry_t*>(&registry);
+    const cysigyr_type_id_t structs = cysigyr_type_id_from_name("cabi.Structs");
+    const cysigyr_type_id_t small = cysigyr_type_id_from_name("cabi.Small");
+    const cysigyr_type_id_t large = cysigyr_type_id_from_name("cabi.Large");
+    CabiStructs object;
+
+    // A result: an error, with the TypeId of the value C cannot receive.
+    cysigyr_variant_t out{};
+    CYSIGYR_CHECK(cysigyr_get_field(reg, structs, &object, "small", &out) == CYSIGYR_ERR_NOT_SUPPORTED);
+    CYSIGYR_CHECK(out.kind == CYSIGYR_VARIANT_VOID && out.type_id == small);
+    CYSIGYR_CHECK(cysigyr_get_field(reg, structs, &object, "large", &out) == CYSIGYR_ERR_NOT_SUPPORTED);
+    CYSIGYR_CHECK(out.kind == CYSIGYR_VARIANT_VOID && out.type_id == large);
+    CYSIGYR_CHECK(cysigyr_invoke_method(reg, structs, &object, "makeLarge", nullptr, 0, &out) ==
+                  CYSIGYR_ERR_NOT_SUPPORTED);
+    CYSIGYR_CHECK(cysigyr_invoke_static(reg, structs, "makeSmall", nullptr, 0, &out) == CYSIGYR_ERR_NOT_SUPPORTED);
+    CYSIGYR_CHECK(cysigyr_invoke_static(reg, structs, "makeSmall", nullptr, 0, nullptr) == CYSIGYR_OK); // not wanted
+    ScriptCallable callable = ScriptFunction<CabiLarge()>([] { return CabiLarge{}; }).callable();
+    CYSIGYR_CHECK(cysigyr_callable_call(reinterpret_cast<const cysigyr_callable_t*>(callable.rawBlock()), nullptr, 0,
+                                        &out) == CYSIGYR_ERR_NOT_SUPPORTED);
+
+    // An argument: a pointer to the value, which outlives the call.
+    CabiSeen seen;
+    cysigyr_connection_id_t connection = 0;
+    CYSIGYR_REQUIRE(cysigyr_connect_signal(
+                        reg, structs, &object, "onBoth",
+                        [](void* user, const cysigyr_variant_t* args, size_t count) {
+                            auto* s = static_cast<CabiSeen*>(user);
+                            ++s->calls;
+                            for (size_t i = 0; i < count; ++i) {
+                                s->read(args[i]);
+                            }
+                        },
+                        &seen, 0, &connection) == CYSIGYR_OK);
+    object.onBoth.emit(CabiSmall{}, CabiLarge{});
+    CYSIGYR_CHECK(seen.calls == 1 && seen.sum == 2 + 5);
+
+    static constexpr cysigyr_callable_vtable_t kVtable{
+        [](void* target, const cysigyr_variant_t* args, size_t count, cysigyr_variant_t* result) {
+            auto* s = static_cast<CabiSeen*>(target);
+            s->sum = 0;
+            for (size_t i = 0; i < count; ++i) {
+                s->read(args[i]);
+            }
+            result->kind = CYSIGYR_VARIANT_I64;
+            result->value.i64 = s->sum;
+            return CYSIGYR_OK;
+        },
+        nullptr};
+    cysigyr_callable_t* cCallable = cysigyr_callable_create(&kVtable, &seen);
+    const Variant values[] = {Variant::fromValue(CabiSmall{}), Variant::fromValue(CabiLarge{})};
+    const auto called = ScriptCallable::borrow(reinterpret_cast<detail::ScriptCallableBlock*>(cCallable)).call(values);
+    CYSIGYR_CHECK(called.ok() && called.value().tryGet<i64>() == 2 + 5);
+    cysigyr_callable_release(cCallable);
 }
 
 int main() {

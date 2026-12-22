@@ -65,8 +65,12 @@ public:
     /// Snapshot of the parked threads.
     [[nodiscard]] CYSIGYR_SCRIPT_API std::vector<ScriptThreadId> stoppedThreads() const;
 
-    /// Releases every parked thread with Abort and makes park() return Abort at once (runtime shutdown, debugger
-    /// detached). Pending tasks are cancelled.
+    /// Releases every parked thread with Abort, waits for them to leave the gate, and makes park() return Abort at
+    /// once (runtime shutdown, debugger detached). Pending tasks are cancelled.
+    /// Never from a thread the gate holds (onParked, an inspection task), nor the destructor: it would wait for
+    /// itself, and what the caller destroys next is still in use further up its stack. That is a programming error:
+    /// it panics (CY_PANIC). There, call resume(kAllScriptThreads, ScriptDebugAction::Abort), then close() from
+    /// another thread.
     CYSIGYR_SCRIPT_API void close();
     /// Accepts parks again after close().
     CYSIGYR_SCRIPT_API void reopen();

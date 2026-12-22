@@ -227,7 +227,7 @@ cysigyr_status_t cysigyr_script_host_invoke_export(cysigyr_script_host_t* host, 
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
+            return toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
     } catch (...) {

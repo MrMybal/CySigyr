@@ -98,7 +98,7 @@ Variant fromCVariant(const cysigyr_variant_t& cv, CValue mode) noexcept {
     return Variant::makeVoid();
 }
 
-void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch, CValue mode) {
+cysigyr_status_t toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch, CValue mode) {
     std::memset(&out, 0, sizeof(out));
     out.type_id = v.typeId().value();
     switch (v.kind()) {
@@ -219,8 +219,18 @@ void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch, 
                                                                                          : callable.rawBlock());
         break;
     }
-    default: out.kind = CYSIGYR_VARIANT_VOID; break;
+    case VariantKind::InlinePod:
+    case VariantKind::HeapObject:
+        // C has no kind for these. Borrowed: `v` holds the object for as long as `out` is used, so point at it.
+        if (mode == CValue::Owned) {
+            out.kind = CYSIGYR_VARIANT_VOID;
+            return CYSIGYR_ERR_NOT_SUPPORTED;
+        }
+        out.kind = CYSIGYR_VARIANT_CONST_PTR;
+        out.value.const_ptr = v.asAnyView().rawPtr();
+        break;
     }
+    return CYSIGYR_OK;
 }
 
 /// Released by cysigyr_release_thread_buffers().
@@ -249,7 +259,7 @@ struct CCallableTarget {
         try {
             std::array<cysigyr_variant_t, kMaxCallArgs> cArgs{};
             for (usize i = 0; i < args.size(); ++i) {
-                toCVariant(args[i], cArgs[i], nullptr, CValue::Borrowed); // `args` outlive the call
+                (void)toCVariant(args[i], cArgs[i], nullptr, CValue::Borrowed); // `args` outlive the call
             }
             cysigyr_variant_t out{};
             out.kind = CYSIGYR_VARIANT_VOID;
@@ -513,8 +523,7 @@ cysigyr_status_t cysigyr_get_field(const cysigyr_registry_t* reg, cysigyr_type_i
         if (res.failed()) {
             return mapStatus(res.status());
         }
-        toCVariant(res.value(), *out_value, resultScratch(), CValue::Owned);
-        return CYSIGYR_OK;
+        return toCVariant(res.value(), *out_value, resultScratch(), CValue::Owned);
     } catch (...) {
         return CYSIGYR_ERR_INTERNAL;
     }
@@ -553,7 +562,7 @@ cysigyr_status_t cysigyr_invoke_method(const cysigyr_registry_t* reg, cysigyr_ty
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
+            return toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
 #else
@@ -590,7 +599,7 @@ cysigyr_status_t cysigyr_invoke_static(const cysigyr_registry_t* reg, cysigyr_ty
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
+            return toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
 #else
@@ -623,7 +632,7 @@ cysigyr_status_t cysigyr_connect_signal(const cysigyr_registry_t* reg, cysigyr_t
             const size_t n = cppArgs.size() < MethodMeta::kMaxParams ? cppArgs.size() : MethodMeta::kMaxParams;
             for (size_t i = 0; i < n; ++i) {
                 // Direct views: the emitted Variants outlive this callback, so each string arg keeps its own bytes.
-                toCVariant(cppArgs[i], cArgs[i], nullptr, CValue::Borrowed);
+                (void)toCVariant(cppArgs[i], cArgs[i], nullptr, CValue::Borrowed);
             }
             b->callback(b->userData, cArgs.data(), n);
         };
@@ -756,7 +765,7 @@ cysigyr_status_t cysigyr_callable_call(const cysigyr_callable_t* callable, const
             return mapStatus(res.status());
         }
         if (out_result != nullptr) {
-            toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
+            return toCVariant(res.value(), *out_result, resultScratch(), CValue::Owned);
         }
         return CYSIGYR_OK;
     } catch (...) {

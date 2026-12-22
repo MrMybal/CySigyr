@@ -528,6 +528,14 @@ if(CYSIGYR_BUILD_TESTS)
         if(CYSIGYR_WITH_SCRIPT_BINDINGS)
             # Findings of the 2026-12-22 library audit (B4, B5, ...).
             cysigyr_add_test(cysigyr_audit_20261222_regression tests/Audit20261222Regression.cpp)
+            # B9: a panic, which ends the process, where the call used to hang.
+            foreach(where IN ITEMS parked task)
+                set(name cysigyr_debug_gate_closed_from_${where})
+                add_test(NAME ${name} COMMAND cysigyr_audit_20261222_regression --close-gate-from-${where})
+                cysigyr_configure_test_env(${name})
+                set_tests_properties(${name} PROPERTIES
+                    TIMEOUT 20 PASS_REGULAR_EXPRESSION "ScriptDebugGate::close\\(\\) called from a script thread")
+            endforeach()
             # A1: refused at compile time, with reflection on and off alike.
             foreach(suffix IN ITEMS "" "_off")
                 cysigyr_add_refusal_test(cysigyr_refuses_view_return${suffix}

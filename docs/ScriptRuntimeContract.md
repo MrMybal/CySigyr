@@ -133,8 +133,11 @@ gate.resume(threadId, ScriptDebugAction::StepOver);                   // debugRe
 if (gate.consumePauseRequest(threadId)) { /* stop with ScriptStopReason::Pause */ }
 ```
 
-`close()` releases every parked thread with `Abort` (runtime shutdown, debugger detached); `reopen()` accepts parks
-again.
+`close()` releases every parked thread with `Abort` and waits for them to leave (runtime shutdown, debugger detached);
+`reopen()` accepts parks again. Never call `close()`, and so never shut a runtime down, from a thread the gate holds
+(`onStopped`, an inspection task): it would wait for itself, and the script's own frames are still up the stack. It
+panics with a message that says so. From there, call `resume(kAllScriptThreads, ScriptDebugAction::Abort)`, and shut
+down from another thread.
 
 ### Script attributes
 

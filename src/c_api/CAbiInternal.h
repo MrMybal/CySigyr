@@ -29,8 +29,11 @@ inline constexpr usize kMaxCallArgs = 16;
 
 /// Converts `v` to its C representation. Strings point directly into `v` (or into the string it views), so
 /// `v` must outlive `out` — except when `scratch` is given: OwnedString bytes are then copied into it. Owned: a
-/// callable gets a new reference for the caller.
-void toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch, CValue mode = CValue::Borrowed);
+/// callable gets a new reference for the caller. An object C has no kind for (InlinePod, HeapObject) is given as a
+/// CONST_PTR into `v` when borrowed; owned, it is refused: CYSIGYR_ERR_NOT_SUPPORTED, `out` VOID with its TypeId.
+/// Never fails when borrowed.
+[[nodiscard]] cysigyr_status_t toCVariant(const Variant& v, cysigyr_variant_t& out, std::string* scratch,
+                                          CValue mode = CValue::Borrowed);
 
 /// Per-thread copy of the last OwnedString returned to C (see lifetime notes in cysigyr_c.h).
 [[nodiscard]] std::string* resultScratch() noexcept;

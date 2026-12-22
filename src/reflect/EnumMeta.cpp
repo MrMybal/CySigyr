@@ -3,6 +3,8 @@
 
 #include "cysigyr/reflect/EnumMeta.h"
 
+#include <charconv>
+
 namespace cysigyr {
 
 namespace {
@@ -15,6 +17,37 @@ namespace {
         sv.remove_suffix(1);
     }
     return sv;
+}
+
+/// The 64 bits of an enumerator name or of a whole decimal number (i64, or u64 above it): what formatValue writes.
+[[nodiscard]] std::optional<u64> parseToken(const EnumMeta& meta, std::string_view token) noexcept {
+    if (const EnumEntry* entry = meta.findByName(token)) {
+        return static_cast<u64>(entry->value);
+    }
+    const char* const end = token.data() + token.size();
+    i64 number = 0;
+    if (const auto [stop, error] = std::from_chars(token.data(), end, number); error == std::errc{} && stop == end) {
+        return static_cast<u64>(number);
+    }
+    u64 bits = 0;
+    if (const auto [stop, error] = std::from_chars(token.data(), end, bits); error == std::errc{} && stop == end) {
+        return bits;
+    }
+    return std::nullopt;
+}
+
+/// Whether an enum of this size and underlying type can hold `value` (EnumEntry::value: sign-extended when signed).
+[[nodiscard]] bool holds(const EnumMeta& meta, i64 value) noexcept {
+    if (meta.size == 0 || meta.size >= sizeof(i64)) { // 0: a description made by hand, without a size
+        return true;
+    }
+    const TypeId underlying = meta.underlyingTypeId;
+    const bool isUnsigned = underlying == TypeId::of<u8>() || underlying == TypeId::of<u16>() ||
+                            underlying == TypeId::of<u32>() || underlying == TypeId::of<bool>();
+    const u32 bits = static_cast<u32>(meta.size) * 8u;
+    const i64 lowest = isUnsigned ? 0 : -(i64{1} << (bits - 1));
+    const i64 highest = (i64{1} << (isUnsigned ? bits : bits - 1)) - 1;
+    return value >= lowest && value <= highest;
 }
 
 } // namespace
@@ -92,31 +125,27 @@ std::optional<i64> EnumMeta::fromString(std::string_view text) const noexcept {
     }
 
     if (!isBitFlags) {
-        return std::nullopt;
+        const auto number = parseToken(*this, trimmed);
+        const EnumEntry* entry = number ? findByValue(static_cast<i64>(*number)) : nullptr;
+        return entry != nullptr ? std::optional<i64>(entry->value) : std::nullopt;
     }
 
     u64 combined = 0;
-    usize start = 0;
-    bool foundAny = false;
-    while (start <= trimmed.size()) {
+    for (usize start = 0;;) {
         const usize pipe = trimmed.find('|', start);
         const std::string_view token =
             trimSpaces(pipe == std::string_view::npos ? trimmed.substr(start) : trimmed.substr(start, pipe - start));
-        if (token.empty()) {
+        const auto bits = parseToken(*this, token);
+        if (!bits) { // an empty token too
             return std::nullopt;
         }
-        const EnumEntry* entry = findByName(token);
-        if (entry == nullptr) {
-            return std::nullopt;
-        }
-        combined |= static_cast<u64>(entry->value);
-        foundAny = true;
+        combined |= *bits;
         if (pipe == std::string_view::npos) {
-            break;
+            const i64 value = static_cast<i64>(combined);
+            return holds(*this, value) ? std::optional<i64>(value) : std::nullopt;
         }
         start = pipe + 1;
     }
-    return foundAny ? std::optional<i64>(static_cast<i64>(combined)) : std::nullopt;
 }
 
 bool EnumMeta::isValidValue(i64 value) const noexcept {
