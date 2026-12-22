@@ -140,6 +140,9 @@ One executable per suite.
 | `cysigyr_compile_out_off_test` | `tests/CompileOutOffTest.cpp`, `CYSIGYR_ENABLED=0`, headers only |
 | `cysigyr_schema_and_cabi_regression` | `tests/SchemaAndCAbiRegression.cpp` + `tests/CAbiPureCTest.c` (C11; callables and script host from C) |
 | `cysigyr_audit_regression` | `tests/AuditRegression.cpp` |
+| `cysigyr_audit_20261222_regression` | `tests/Audit20261222Regression.cpp` (script bindings): findings of the 2026-12-22 audit |
+| `cysigyr_debug_gate_closed_from_parked`, `_from_task` | the same program, in a process of its own: `ScriptDebugGate::close` from a thread the gate holds must panic |
+| `cysigyr_refuses_view_return` (`_off` with `CYSIGYR_ENABLED=0`) | `tests/compile_fail/ScriptFunctionViewReturn.cpp`, which must not compile, and must say why |
 | `cysigyr_shared_registry_across_dlls` | `tests/SharedRegistryAcrossDlls.cpp` + plugin `tests/SharedModulePlugin.cpp` (shared build only) |
 
 Measurements: `tests/Measurements.cpp` (`cysigyr_measurements`, checks zero allocation on the

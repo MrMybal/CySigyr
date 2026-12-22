@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>CySigyr</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.2.1</strong></a><br><strong>IN DEVELOPMENT</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.0</strong></a><br><strong>IN DEVELOPMENT</strong></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 C++20 reflection and a language-independent scripting contract for engine, editor and plugin developers in the Cyngine ecosystem. Describe C++ types once, then inspect fields, invoke methods, connect signals and export schemas through the same metadata.
 
-> **IN DEVELOPMENT · 0.2.1**
+> **IN DEVELOPMENT · 0.3.0**
 >
 > The source tree includes changes after the initial version. Read the [version notes](VERSION.md) and [documented limitations](Documentation/Documentation.html#/en/troubleshooting/limitations) before integrating it.
 
@@ -57,7 +57,7 @@ python scripts/build.py --config Release --install-prefix build/my-prefix
 The helper configures, builds, runs the enabled tests and installs the package. It finds Visual Studio on Windows. CySokl, CySkalyr and CyKive come from the official prefixes of their sibling checkouts (`../CySokl/build/install`, `install-shared` with `--shared`, `install-linux[-shared]` on Linux; `python scripts/prefixes.py` lists them); each must announce its checkout's version, no version is pinned. `--deps` builds them from their latest commit instead (`scripts/deps.py`, into `build/deps`); `--cysokl-prefix` or `CYSOKL_PREFIX` names another installation. CySigyr's own official prefixes (`build/install`, `install-shared`, `install-linux`, `install-linux-shared`, `install-android-arm64-v8a`) are published by `python scripts/install_prefixes.py`, which builds, tests and checks each package with `tests/consumer` before copying it over the prefix. `python scripts/validate_cyngine.py [--wsl]` builds and tests under Cyngine's conditions (Clang 23, four build tiers); see [docs/BuildManifest.md](docs/BuildManifest.md).
 
 ```cmake
-find_package(CySigyr 0.2 CONFIG REQUIRED)
+find_package(CySigyr 0.3 CONFIG REQUIRED)
 target_link_libraries(MyApplication PRIVATE CySigyr::CySigyr)
 ```
 

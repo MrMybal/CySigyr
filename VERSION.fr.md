@@ -1,8 +1,62 @@
 # Historique des versions de CySigyr
 
-Version actuelle de la bibliothèque : **0.2.2**, **en développement** (tout ce qui suit 0.1.0 figure dans la rubrique Non publié). [English](VERSION.md).
+Version actuelle de la bibliothèque : **0.3.0**, **en développement** (tout ce qui suit 0.1.0 figure dans la rubrique Non publié). [English](VERSION.md).
 
 ## Non publié
+
+Audit de la bibliothèque (2026-12-22), 0.3.0, **époque ABI 3** : recompilez chaque module et chaque plugin avec ces
+en-têtes (un objet compilé avec 0.2 ne se lie pas : `CYSIGYR_ABI_EPOCH`). L’empreinte de schéma d’un registre existant
+ne change pas ; seule la ligne `cysigyrVersion` d’un `.cysigyr.json` exporté change. Des appels qui faisaient en silence
+autre chose que ce qui était demandé échouent désormais :
+
+- **B4 — un nombre fini hors de la plage de f32**, donné à un paramètre ou à un champ `f32`, est `OutOfRange` ; il
+  devenait un infini. NaN et les infinis passent toujours.
+- **B5 — un nombre à virgule entier pour un entier non signé** (`3.0` pour un `u32`) est accepté, comme il l’était déjà
+  pour un entier signé. Les langages de script dont le seul nombre est un double en ont besoin.
+- **B6 — un entier hors de la plage d’une énumération** est `OutOfRange` (300 pour une énumération sur `u8` donnait 44).
+  `Variant::tryGet<E>` ne rend rien dans ce cas. Une énumération sur `u64` accepte les nombres au-delà du plus grand
+  `i64`.
+- **B7 — une émission dynamique dont les arguments ne se convertissent pas** (`TypeRegistry::emitSignal`,
+  `SignalMeta::emit`, `cysigyr_emit_signal`) rend l’erreur de conversion et n’appelle aucun abonné ; elle réussissait en
+  sautant les abonnés typés. Environ 5 ns de plus par émission ; `Signal::emit`, depuis le C++, ne change pas.
+- **A2 — une description qui contient des doublons est refusée** : deux champs de même nom ou de même identifiant, deux
+  méthodes (surcharges comprises), deux signaux ou deux valeurs d’énumération de même nom. `registerType` /
+  `registerEnum` rendent `InvalidArgument` et nomment le type et le membre. Avant, le second était inaccessible.
+- **A1 — une `ScriptFunction` qui renvoie une `std::string_view`** ne compile plus (`static_assert`) : la vue désignait
+  une valeur déjà détruite. Renvoyez une `std::string`.
+- **B9 — ABI C.** Une structure ou un conteneur n’a pas de genre en C : en résultat, c’est `CYSIGYR_ERR_NOT_SUPPORTED`
+  (c’était `VOID` avec `CYSIGYR_OK`) ; en argument d’un rappel de signal ou d’un appelable C, c’est un
+  `CYSIGYR_VARIANT_CONST_PTR` vers l’objet (c’était `VOID`).
+- **B9 — `ScriptDebugGate::close` depuis un thread garé** s’arrête par une erreur fatale qui dit quoi appeler à la
+  place ; l’appel se bloquait pour toujours.
+
+Corrigé sans nouveau refus :
+
+- **B2 — `ScriptHost` n’appelle jamais un runtime sous le verrou de ses réglages** : un runtime ou un script qui
+  rappelait l’hôte depuis `setLimits`, `setDebugHook`, `setSourceBreakpoints`… pouvait se bloquer avec un autre thread.
+  Les réglages modifiés pendant l’inscription d’un runtime lui parviennent. Un crochet de débogage doit survivre aux
+  appels en cours quand on le remplace (`docs/ScriptRuntimeContract.md`).
+- **B3 — une déclaration statique refusée prend la relève** quand le type qui tenait son nom quitte le registre : un
+  module rechargé sous une nouvelle DLL avant le déchargement de l’ancienne garde ses types. Son entrée quitte alors
+  `staticRegistrationFailures()`, qui la conservait.
+- **B8 — `TypeRegistry::fieldIdCollisions()`** (nouveau) liste les champs qu’un identifiant n’atteint pas à travers un
+  type dérivé, parce que ce type, ou une autre base, utilise le même identifiant. `registerStaticDeclarations()` les
+  écrit aussi dans la trace quand elle est active.
+- **B9 — `EnumMeta::fromString`** (et `cysigyr_enum_from_string`) relit les drapeaux qu’écrit `formatValue`, y
+  compris les bits sans nom (`"A | 8"`), et le nombre d’une valeur déclarée (`"1"`). Une énumération sans drapeaux
+  refuse toujours un nombre qu’aucune valeur ne porte.
+- **O1 — les lectures du registre depuis plusieurs threads ne se ralentissent plus** : sur 8 threads, `getField` par nom
+  passe de 562 à 36 ns et `invokeConst` de 261 à 39 ns ; un thread seul paie environ 1 ns de plus
+  (`docs/Validation.md`). Une inscription attend tous les lecteurs.
+
+Connu et non tranché : une méthode qui prend un `T&` non constant reçoit une copie, et ce qu’elle y écrit est perdu
+(constat B1). Renvoyez la valeur, ou prenez un `T*`, en attendant la décision.
+
+- Tests : `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
+  `cysigyr_refuses_view_return` / `_off`, et un cas dans `cysigyr_schema_and_cabi_regression`. Deux tests plus anciens
+  disaient le contraire de B3 et suivent la nouvelle règle (`AuditRegression`, `StaticDeclarationRegression`).
+- Validé avec CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
+  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
 
 Deuxième envoi de Cyngine (2026-12-16), 0.2.2 : un ajout, sans changement d’ABI (époque ABI 2, mêmes empreintes de
 schéma pour les registres existants). Signalé par Cyngine (fiche du 2026-12-13), trouvé avec CyBryd.

@@ -8,10 +8,10 @@
 #include "cysokl/types/Version.h"
 
 #define CYSIGYR_VERSION_MAJOR 0
-#define CYSIGYR_VERSION_MINOR 2
-#define CYSIGYR_VERSION_PATCH 2
+#define CYSIGYR_VERSION_MINOR 3
+#define CYSIGYR_VERSION_PATCH 0
 
-/// Encoded as M*1000000 + m*10000 + p (e.g. 0.2.2 -> 20002).
+/// Encoded as M*1000000 + m*10000 + p (e.g. 0.3.0 -> 30000).
 #define CYSIGYR_VERSION (CYSIGYR_VERSION_MAJOR * 1000000 + CYSIGYR_VERSION_MINOR * 10000 + CYSIGYR_VERSION_PATCH)
 #define CYSIGYR_VERSION_STRING                                                                     \
     CY_STRINGIFY(CYSIGYR_VERSION_MAJOR) "." CY_STRINGIFY(CYSIGYR_VERSION_MINOR) "." CY_STRINGIFY(CYSIGYR_VERSION_PATCH)
@@ -59,7 +59,7 @@ inline constexpr cysokl::Version kCySigyrVersion{
 /// Version of the compiled CySigyr::Core library actually linked.
 [[nodiscard]] CYSIGYR_API cysokl::Version linkedVersion() noexcept;
 
-/// "0.2.2"
+/// "0.3.0"
 [[nodiscard]] CYSIGYR_API const char* versionString() noexcept;
 #endif
 

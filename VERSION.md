@@ -1,8 +1,59 @@
 # CySigyr Version History
 
-Current library version: **0.2.2**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
+Current library version: **0.3.0**, **in development** (everything since 0.1.0 is listed under Unreleased). [Français](VERSION.fr.md).
 
 ## Unreleased
+
+Library audit (2026-12-22), 0.3.0, **ABI epoch 3**: rebuild every module and plugin against these headers (an object
+compiled against 0.2 does not link: `CYSIGYR_ABI_EPOCH`). The schema hash of an existing registry does not change;
+only the `cysigyrVersion` line of an exported `.cysigyr.json` does. Some calls that quietly did the wrong thing now
+fail:
+
+- **B4 — a finite number out of the f32 range** given to an `f32` parameter or field is `OutOfRange`; it became an
+  infinity. NaN and infinities still pass.
+- **B5 — a whole floating-point number for an unsigned integer** (`3.0` for a `u32`) is accepted, as it already was for
+  a signed one. Script languages whose only number is a double need it.
+- **B6 — an integer out of an enum's range** is `OutOfRange` (300 for an enum on `u8` gave 44). `Variant::tryGet<E>`
+  answers nothing in that case. A `u64` enum accepts the numbers above the largest `i64`.
+- **B7 — a dynamic emission with arguments that do not convert** (`TypeRegistry::emitSignal`, `SignalMeta::emit`,
+  `cysigyr_emit_signal`) returns the conversion's error and calls no listener; it succeeded and skipped the typed
+  listeners. About 5 ns more per emission; `Signal::emit` from C++ does not change.
+- **A2 — a description with twins is refused**: two fields of one name or one id, two methods (overloads included), two
+  signals or two enum values of one name. `registerType` / `registerEnum` return `InvalidArgument` and name the type and
+  the member. Before, the second one could never be reached.
+- **A1 — a `ScriptFunction` that returns a `std::string_view`** does not compile (`static_assert`): the view pointed
+  into a destroyed value. Return a `std::string`.
+- **B9 — C ABI.** A struct or a container has no C kind: as a result, it is `CYSIGYR_ERR_NOT_SUPPORTED` (it was `VOID`
+  with `CYSIGYR_OK`); as an argument of a signal callback or a C callable, a `CYSIGYR_VARIANT_CONST_PTR` to the object
+  (it was `VOID`).
+- **B9 — `ScriptDebugGate::close` from a thread the gate holds** panics and says what to call instead; it hung for ever.
+
+Fixed without a new refusal:
+
+- **B2 — `ScriptHost` never calls a runtime under its settings lock**: a runtime or a script that called the host back
+  from `setLimits`, `setDebugHook`, `setSourceBreakpoints`... could deadlock with another thread. Settings changed
+  while a runtime registers reach it. A debug hook must outlive the calls in progress when it is replaced
+  (`docs/ScriptRuntimeContract.md`).
+- **B3 — a refused static declaration takes over** when the type that held its name leaves the registry: a module
+  reloaded under a new DLL before the old one is unloaded keeps its types. Its entry then leaves
+  `staticRegistrationFailures()`, which used to keep it.
+- **B8 — `TypeRegistry::fieldIdCollisions()`** (new) lists the fields that an id does not reach through a derived type,
+  because the type, or another base, uses the same id. Also logged by `registerStaticDeclarations()` when tracing is on.
+- **B9 — `EnumMeta::fromString`** (and `cysigyr_enum_from_string`) reads back the flags `formatValue` writes, bits without
+  a name included (`"A | 8"`), and an enumerator's number (`"1"`). An enum without flags still refuses a number that
+  no enumerator has.
+- **O1 — registry reads from several threads no longer slow each other down**: on 8 threads, `getField` by name goes
+  from 562 to 36 ns and `invokeConst` from 261 to 39 ns; one thread alone pays about 1 ns more (`docs/Validation.md`).
+  A registration waits for all the readers.
+
+Known and not settled: a method that takes a non-const `T&` receives a copy, so what it writes there is lost (finding
+B1). Return the value, or take a `T*`, until this is decided.
+
+- Tests: `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
+  `cysigyr_refuses_view_return` / `_off`, and one case in `cysigyr_schema_and_cabi_regression`. Two older tests said
+  the opposite of B3 and follow the new rule (`AuditRegression`, `StaticDeclarationRegression`).
+- Validated against CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
+  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
 
 Cyngine second handoff (2026-12-16), 0.2.2: an addition, no ABI change (ABI epoch 2, same schema hashes for existing
 registries). Reported by Cyngine (fiche of 2026-12-13), found with CyBryd.

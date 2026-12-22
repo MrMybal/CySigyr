@@ -4,12 +4,17 @@ Validated via `python scripts/validate.py` on Windows x64 (MSVC 19.40 + Clang 19
 
 ## Test Matrix
 
+Version 0.3.0, 2026-12-22.
+
 | Configuration | Compiler / Flags | Tests | Result |
 | --- | --- | --- | --- |
-| Release Static + Examples + Measurements | MSVC `cl` `/W4 /WX` | 11/11 + Measurements + Binary Audit + `find_package` | PASS |
-| Release Shared (DLL) + Cross-DLL Registry | MSVC `cl` `/W4 /WX` | 12/12 + `find_package` (shared) | PASS |
-| RelWithDebInfo + ASan + UBSan | `clang-cl` `-fsanitize=address,undefined -fno-sanitize-recover=all /W4 /WX` | 11/11 | PASS |
-| Project-wide `CYSIGYR_ENABLED=OFF` | MSVC `cl` `/W4 /WX` | 2/2 (`CompileOutOffTest` + Demo) | PASS |
+| Release Static + Examples + Measurements | MSVC `cl` `/W4 /WX` | 28/28 + Measurements + Binary Audit + `find_package` | PASS |
+| Release Shared (DLL) + Cross-DLL Registry | MSVC `cl` `/W4 /WX` | 29/29 + `find_package` (shared) | PASS |
+| RelWithDebInfo + ASan + UBSan | `clang-cl` `-fsanitize=address,undefined -fno-sanitize-recover=all /W4 /WX` | 28/28 | PASS |
+| Project-wide `CYSIGYR_ENABLED=OFF` | MSVC `cl` `/W4 /WX` | 4/4 (`CompileOutOffTest`, Demo, trace checks) | PASS |
+| Release Static + `CYSIGYR_TRACE=ON` (CyInsightLib 0.1.1) | MSVC `cl` `/W4 /WX` | 29/29 + `find_package` (trace) | PASS |
+| Cyngine's tiers Debug, Development, Test, Shipping, and Test as a unity build, on Windows and on Linux (`scripts/validate_cyngine.py --wsl`) | Clang 23.1.7, `CYSIGYR_CYNGINE_STRICT` | 28/28 in each of the 10 | PASS |
+| ThreadSanitizer, Linux | GCC 13 `-fsanitize=thread` | 13 test programs, no race | PASS |
 
 ## Compile-Out & Stripping Binary Audits
 
@@ -29,7 +34,7 @@ Measured over 500,000 iterations per operation (Windows x64 Release, MSVC 19.40)
 | `MethodMeta::invoke` (2 args) | ~35.5 ns | **0** |
 | `MethodMeta::invoke` (default arg on stack) | ~68.2 ns | **0** |
 | `Signal::emit` (typed -> raw listener) | ~20.0 ns | **0** |
-| `SignalMeta::emit` (dynamic -> raw listener) | ~19.2 ns | **0** |
+| `SignalMeta::emit` (dynamic -> raw listener) | ~24 ns (0.3.0 checks the arguments first) | **0** |
 
 Dispatch from several threads, each on an object of its own (2026-12-22, 24 logical cores, best of 8 runs of the 0.2.2
 and 0.3.0 programs taken in turn; time of one call as each thread sees it):

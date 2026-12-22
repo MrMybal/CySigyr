@@ -11,7 +11,7 @@ next: quickstart
 
 ## Describe once, consume everywhere {#purpose}
 
-CySigyr 0.2.2 provides reflection metadata and a language-independent scripting contract for the Cyngine ecosystem. Use it to expose C++ fields in an editor, invoke methods dynamically, connect signals or export a schema for external tools.
+CySigyr 0.3.0 provides reflection metadata and a language-independent scripting contract for the Cyngine ecosystem. Use it to expose C++ fields in an editor, invoke methods dynamically, connect signals or export a schema for external tools.
 
 An application registers canonical type names and their public members. `TypeRegistry` resolves those descriptions; `Variant` transports values and `AnyView` / `AnyMutView` refer to existing objects. These views do not extend an object's lifetime.
 
