@@ -39,6 +39,18 @@ template <typename P>
 inline constexpr bool kWritesToCaller =
     std::is_lvalue_reference_v<P> && !std::is_const_v<std::remove_reference_t<P>>;
 
+/// Whether a TypedPtr can say that it points at a T: T has a canonical name, and shares it with no other C++ type
+/// (every ScriptFunction is a "cysigyr.Callable", `long` is an "i32" or an "i64").
+template <typename T>
+inline constexpr bool kNameIsItsOwn = HasCanonicalTypeName<T> && !IsScriptFunction<T>::value && !kIsNonFixedInteger<T>;
+
+template <typename P>
+constexpr void requireWritableParam() noexcept {
+    static_assert(kNameIsItsOwn<std::remove_cvref_t<P>>,
+                  "CySigyr: a T& parameter needs a T that a typed pointer can designate (not a Variant, a "
+                  "ScriptFunction, a pointer, or a long / long long): take it by value or by const reference");
+}
+
 /// One bound parameter of type P (as declared: `T`, `const T&`, `T&&`; `T&` below).
 template <typename P>
 class BoundArg {
@@ -95,6 +107,7 @@ public:
     using Bare = std::remove_cvref_t<P>;
 
     [[nodiscard]] cysokl::Status bind(const Variant& v) noexcept {
+        requireWritableParam<P>();
         ptr_ = v.template tryGet<Bare*>().value_or(nullptr);
         if (ptr_ == nullptr) {
             return cysokl::Status(cysokl::ErrorCode::InvalidArgument,
@@ -180,6 +193,7 @@ template <typename P, typename A>
 [[nodiscard]] Variant argToVariant(A&& arg) noexcept {
     using Bare = std::remove_cvref_t<P>;
     if constexpr (kWritesToCaller<P>) {
+        requireWritableParam<P>();
         return Variant::fromPtr(std::addressof(arg));
     } else if constexpr (std::is_same_v<Bare, std::string>) {
         return Variant(std::string_view(arg));

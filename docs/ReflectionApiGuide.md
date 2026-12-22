@@ -158,7 +158,8 @@ else has nowhere to be written and is refused with `InvalidArgument`, before the
 a script, a read-only pointer (`fromConstPtr`), an object of a derived type, a default value (`paramDefault`) that is
 not a pointer. The same rule holds for `ScriptFunction<R(T&)>` and `Signal<T&>`, which hand their caller's object over:
 every listener of the signal sees what the previous ones wrote. A script that receives a `T&` receives a typed pointer,
-valid during the call only. A method meant for scripts should return its result rather than fill an `i32&`.
+valid during the call only. A method meant for scripts should return its result rather than fill an `i32&`. A `T&` that
+a typed pointer cannot designate (a `ScriptFunction`, `long`...) does not compile.
 
 `ParamMeta::callable` and `MethodMeta::returnCallable` describe `ScriptFunction` signatures. Calling a
 `ScriptFunction` returns `cysokl::Result<R>`: `InvalidState` once the script that created it has gone. `R` owns what it

@@ -25,7 +25,8 @@ fail:
   signals or two enum values of one name. `registerType` / `registerEnum` return `InvalidArgument` and name the type and
   the member. Before, the second one could never be reached.
 - **A1 — a `ScriptFunction` that returns a `std::string_view`** does not compile (`static_assert`): the view pointed
-  into a destroyed value. Return a `std::string`.
+  into a destroyed value. Return a `std::string`. Nor does a `T&` parameter that a typed pointer cannot designate
+  (a `ScriptFunction`, `long`...).
 - **B9 — C ABI.** A struct or a container has no C kind: as a result, it is `CYSIGYR_ERR_NOT_SUPPORTED` (it was `VOID`
   with `CYSIGYR_OK`); as an argument of a signal callback or a C callable, a `CYSIGYR_VARIANT_CONST_PTR` to the object
   (it was `VOID`).
@@ -52,7 +53,7 @@ Fixed without a new refusal:
   A registration waits for all the readers.
 
 - Tests: `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
-  `cysigyr_refuses_view_return` / `_off`, and two cases in
+  `cysigyr_refuses_view_return` / `_off`, `cysigyr_refuses_callable_reference`, and two cases in
   `cysigyr_schema_and_cabi_regression`. Two older tests said the opposite of B3 and follow the new rule
   (`AuditRegression`, `StaticDeclarationRegression`).
 - Validated against CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr

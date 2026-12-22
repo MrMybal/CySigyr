@@ -27,7 +27,8 @@ autre chose que ce qui était demandé échouent désormais :
   méthodes (surcharges comprises), deux signaux ou deux valeurs d’énumération de même nom. `registerType` /
   `registerEnum` rendent `InvalidArgument` et nomment le type et le membre. Avant, le second était inaccessible.
 - **A1 — une `ScriptFunction` qui renvoie une `std::string_view`** ne compile plus (`static_assert`) : la vue désignait
-  une valeur déjà détruite. Renvoyez une `std::string`.
+  une valeur déjà détruite. Renvoyez une `std::string`. Un paramètre `T&` qu’un pointeur typé ne peut
+  pas désigner (une `ScriptFunction`, `long`…) ne compile pas non plus.
 - **B9 — ABI C.** Une structure ou un conteneur n’a pas de genre en C : en résultat, c’est `CYSIGYR_ERR_NOT_SUPPORTED`
   (c’était `VOID` avec `CYSIGYR_OK`) ; en argument d’un rappel de signal ou d’un appelable C, c’est un
   `CYSIGYR_VARIANT_CONST_PTR` vers l’objet (c’était `VOID`).
@@ -56,7 +57,7 @@ Corrigé sans nouveau refus :
   (`docs/Validation.md`). Une inscription attend tous les lecteurs.
 
 - Tests : `cysigyr_audit_20261222_regression`, `cysigyr_debug_gate_closed_from_parked` / `_from_task`,
-  `cysigyr_refuses_view_return` / `_off`, et deux cas dans
+  `cysigyr_refuses_view_return` / `_off`, `cysigyr_refuses_callable_reference`, et deux cas dans
   `cysigyr_schema_and_cabi_regression`. Deux tests plus anciens disaient le contraire de B3 et suivent la nouvelle règle
   (`AuditRegression`, `StaticDeclarationRegression`).
 - Validé avec CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr

@@ -541,6 +541,9 @@ if(CYSIGYR_BUILD_TESTS)
                 cysigyr_add_refusal_test(cysigyr_refuses_view_return${suffix}
                     tests/compile_fail/ScriptFunctionViewReturn.cpp "ScriptFunction: a std::string_view return")
             endforeach()
+            cysigyr_add_refusal_test(cysigyr_refuses_callable_reference
+                tests/compile_fail/ReferenceToScriptFunction.cpp "CySigyr: a T& parameter needs a T")
+            target_link_libraries(cysigyr_refuses_callable_reference PRIVATE CySigyr::CySigyr)
             target_link_libraries(cysigyr_refuses_view_return PRIVATE CySigyr::CySigyr)
             target_link_libraries(cysigyr_refuses_view_return_off PRIVATE CySigyr::Headers)
             target_compile_definitions(cysigyr_refuses_view_return_off PRIVATE CYSIGYR_ENABLED=0)
