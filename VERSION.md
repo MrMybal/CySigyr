@@ -56,8 +56,8 @@ Fixed without a new refusal:
   `cysigyr_refuses_view_return` / `_off`, `cysigyr_refuses_callable_reference`, and two cases in
   `cysigyr_schema_and_cabi_regression`. Two older tests said the opposite of B3 and follow the new rule
   (`AuditRegression`, `StaticDeclarationRegression`).
-- Validated against CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
-  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
+- Validated against CySokl `b88303472da2a3a6e86ddce0ceeb528a15d5553a` (0.5.0), CySkalyr
+  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `f704258ddd10c7dac59f61403b83603bce7299b6` (0.6.0).
 
 Cyngine second handoff (2026-12-16), 0.2.2: an addition, no ABI change (ABI epoch 2, same schema hashes for existing
 registries). Reported by Cyngine (fiche of 2026-12-13), found with CyBryd.
@@ -71,7 +71,7 @@ registries). Reported by Cyngine (fiche of 2026-12-13), found with CyBryd.
 - **Trace default.** When `CYSIGYR_TRACE_ENABLED` is not defined (sources compiled by a host's own build), the sources
   follow `CYINSIGHTLIB_ENABLED`, like CySokl, CySkalyr and CyKive (`src/core/Trace.h`). The CMake build still defines
   it from `CYSIGYR_TRACE`. Test: `cysigyr_trace_follows_cyinsight` (and `_on` with tracing), compile-time checks.
-- Validated against CySokl `19bd887ec65737ec11f04e8d43023dd9dc9494b7` (0.4.0), CySkalyr
+- Validated against CySokl `13c1011ae2cc3517fa9eafcfdfc5ba9bfc91cf00` (0.4.0), CySkalyr
   `87ec6dd4d0ba06aa3166f7659ae8d1923395a54b` (0.12.1), CyKive `e0543b77a3b23e460168c22264fe17bc267e7062` (0.5.0),
   CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4` (0.1.1).
 

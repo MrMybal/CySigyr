@@ -60,8 +60,8 @@ Corrigé sans nouveau refus :
   `cysigyr_refuses_view_return` / `_off`, `cysigyr_refuses_callable_reference`, et deux cas dans
   `cysigyr_schema_and_cabi_regression`. Deux tests plus anciens disaient le contraire de B3 et suivent la nouvelle règle
   (`AuditRegression`, `StaticDeclarationRegression`).
-- Validé avec CySokl `065c09afa37f254c3397ad8aa190e997698d2719` (0.5.0), CySkalyr
-  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `1074dc82826ed7f6413ac6ac898c9833afca3534` (0.6.0).
+- Validé avec CySokl `b88303472da2a3a6e86ddce0ceeb528a15d5553a` (0.5.0), CySkalyr
+  `b4b8621e21ef0fc85f94156796307039491a6b0b` (0.12.1), CyKive `f704258ddd10c7dac59f61403b83603bce7299b6` (0.6.0).
 
 Deuxième envoi de Cyngine (2026-12-16), 0.2.2 : un ajout, sans changement d’ABI (époque ABI 2, mêmes empreintes de
 schéma pour les registres existants). Signalé par Cyngine (fiche du 2026-12-13), trouvé avec CyBryd.
@@ -77,7 +77,7 @@ schéma pour les registres existants). Signalé par Cyngine (fiche du 2026-12-13
   hôte), les sources suivent `CYINSIGHTLIB_ENABLED`, comme CySokl, CySkalyr et CyKive (`src/core/Trace.h`). La
   construction CMake le définit toujours d’après `CYSIGYR_TRACE`. Test : `cysigyr_trace_follows_cyinsight` (et `_on`
   avec la trace), vérifications à la compilation.
-- Validé avec CySokl `19bd887ec65737ec11f04e8d43023dd9dc9494b7` (0.4.0), CySkalyr
+- Validé avec CySokl `13c1011ae2cc3517fa9eafcfdfc5ba9bfc91cf00` (0.4.0), CySkalyr
   `87ec6dd4d0ba06aa3166f7659ae8d1923395a54b` (0.12.1), CyKive `e0543b77a3b23e460168c22264fe17bc267e7062` (0.5.0),
   CyInsightLib `bc844721f2c1be0d037cc506be4f7d0d921329a4` (0.1.1).
 
